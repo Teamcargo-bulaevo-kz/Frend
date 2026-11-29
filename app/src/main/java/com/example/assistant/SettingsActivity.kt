@@ -133,7 +133,9 @@ class SettingsActivity : AppCompatActivity() {
         addAction("Промпт и навыки", "Мои указания, встроенные инструкции, режимы, навыки, выученное") { startActivity(Intent(this, PromptSkillsActivity::class.java)) }
         addAction("Проводник", "Файлы телефона, папка Assistant и внутренние данные — только просмотр") { startActivity(Intent(this, ExplorerActivity::class.java)) }
 
-        section("Доска и чертёж", "Объяснения мелом на чёрной доске и технические чертежи. Шаги дорисовываются по очереди, пояснение звучит голосом.")
+        section("Наглядность: диаграммы, схемы, доска", "Диаграммы, таблицы, блок-схемы, карты мыслей, списки и деревья прямо в ответах; объяснения мелом на доске и чертежи. Нажми на схему — откроется крупно, её можно сохранить и отправить.")
+        addChoice("Как часто показывать наглядно", arrayOf("Почти всегда, где есть данные", "В беседе и по просьбе", "Только когда прошу"),
+            PromptStore.visualLevel(this), arrayOf("often", "normal", "rare")) { PromptStore.setVisualLevel(this, it) }
         addSwitch("Озвучивать шаги доски", "Каждый шаг объяснения проговаривается; дальше — когда договорит.", prefs.getBoolean("board_voice", Speaker.enabled(this))) {
             prefs.edit().putBoolean("board_voice", it).apply()
         }

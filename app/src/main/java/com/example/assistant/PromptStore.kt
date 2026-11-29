@@ -40,6 +40,20 @@ object PromptStore {
     fun builtInEnabled(context: Context, id: String) = prefs(context).getBoolean("prompt_builtin_$id", true)
     fun setBuiltIn(context: Context, id: String, on: Boolean) = prefs(context).edit().putBoolean("prompt_builtin_$id", on).apply()
 
+    /** Как часто показывать наглядно: often — почти всегда, normal — в беседе и по просьбе, rare — только по просьбе. */
+    fun visualLevel(context: Context): String = prefs(context).getString("visual_level", "often") ?: "often"
+    fun setVisualLevel(context: Context, level: String) = prefs(context).edit().putString("visual_level", level).apply()
+
+    /** Группы команд, ответы на которые обычно с цифрами и списками — им наглядность нужна и в режиме команд. */
+    private val dataGroups = setOf("device", "web", "files", "filesort", "calendar", "time", "notes", "brain", "screen")
+
+    /** Добавлять ли инструкцию про наглядные ответы (чистая логика, тесты). */
+    fun wantVisualNote(level: String, commandMode: Boolean, asked: Boolean, groups: Set<String>): Boolean = when (level) {
+        "rare" -> asked
+        "normal" -> !commandMode || asked
+        else -> !commandMode || asked || groups.any { it in dataGroups }
+    }
+
     fun custom(context: Context): String = prefs(context).getString(KEY_CUSTOM, "").orEmpty()
     fun setCustom(context: Context, text: String) = prefs(context).edit().putString(KEY_CUSTOM, text.trim().take(MAX_CUSTOM)).apply()
 

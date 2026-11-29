@@ -32,6 +32,9 @@ import kotlin.math.sin
 class VisualView(context: Context, val visual: Visual, private val scaleText: Float = 1f) : View(context) {
 
     companion object {
+        /** Какие блоки уже показывались с анимацией: при прокрутке чата не мигают снова. */
+        private val shownKeys = java.util.Collections.synchronizedSet(HashSet<Int>())
+
         val palette = intArrayOf(
             0xFF7C6CFF.toInt(), 0xFF2EC4B6.toInt(), 0xFFFF6B6B.toInt(), 0xFFF4A261.toInt(),
             0xFF4D9DE0.toInt(), 0xFF7FB069.toInt(), 0xFFE76F9A.toInt(), 0xFFFFD166.toInt()
@@ -85,6 +88,26 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
     private val big = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = TEXT; textSize = dp(21f) * scaleText; typeface = Typeface.DEFAULT_BOLD }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1.5f) }
+
+    /** Рост диаграмм при первом показе: 0 → 1. */
+    private var grow = 1f
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val key = visual.hashCode()
+        val animated = visual is Visual.Chart || visual is Visual.Pie
+        if (!animated || !animateOnShow || !shownKeys.add(key)) return
+        grow = 0f
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 650L
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { grow = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    /** Анимировать ли появление (в чате — да, в картинке для сохранения — нет). */
+    var animateOnShow = true
 
     private var layoutWidth = -1
     private var heightPx = 0
@@ -141,6 +164,8 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
             is Visual.ItemList -> list(v, y, inner)
             is Visual.Stats -> stats(v, y, inner)
             is Visual.Drawing -> drawing(v, y, inner)
+            is Visual.Mind -> mind(v, y, inner)
+            is Visual.Flow -> flow(v, y, inner)
         }
         heightPx = (y + pad).toInt()
     }
@@ -189,10 +214,11 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
         }
         v.series.forEachIndexed { si, s ->
             s.values.forEachIndexed { i, value ->
-                val h = (value / maxV * chartH).toFloat().coerceAtLeast(0f)
+                val full = (value / maxV * chartH).toFloat().coerceAtLeast(0f)
                 val x = left + groupW * i + (groupW - barW * v.series.size) / 2 + barW * si
                 val col = if (v.series.size == 1) palette[i % palette.size] else palette[si % palette.size]
                 ops += { c ->
+                    val h = full * grow
                     fill.color = col
                     c.drawRoundRect(RectF(x + dp(1f), top + chartH - h, x + barW - dp(1f), top + chartH), dp(4f), dp(4f), fill)
                     if (v.series.size == 1 && n <= 12) {
@@ -231,9 +257,10 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
             val l = sl(label, text, labelW - dp(6f), maxLines = 2)
             val rowH = max(l.height.toFloat(), dp(18f)) + dp(10f)
             val top = y
-            val w = (value / maxV * barMax).toFloat()
+            val fullW = (value / maxV * barMax).toFloat()
             val col = palette[i % palette.size]
             ops += { c ->
+                val w = fullW * grow
                 drawLayout(c, l, pad, top + (rowH - l.height) / 2 - dp(2f))
                 fill.color = CARD
                 c.drawRoundRect(RectF(pad + labelW, top + rowH / 2 - dp(8f), pad + labelW + barMax, top + rowH / 2 + dp(8f)), dp(8f), dp(8f), fill)
@@ -260,6 +287,8 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
         fun px(i: Int) = left + if (n <= 1) plotW / 2 else plotW * i / (n - 1)
         fun py(value: Double) = (top + chartH - (value - minV) / (maxV - minV) * chartH).toFloat()
         ops += { c ->
+            c.save()
+            c.clipRect(0f, 0f, left + (pad + inner - left) * grow + dp(6f), top + chartH + dp(8f))
             stroke.color = GRID; stroke.strokeWidth = dp(1f)
             for (k in 0..4) {
                 val value = minV + (maxV - minV) * k / 4
@@ -281,6 +310,7 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
                 fill.color = col
                 s.values.forEachIndexed { i, value -> c.drawCircle(px(i), py(value), dp(3.5f), fill) }
             }
+            c.restore()
         }
         val labelTop = top + chartH + dp(16f)
         val step = ceil(n / 7.0).toInt().coerceAtLeast(1)
@@ -305,7 +335,7 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
         ops += { c ->
             var start = -90f
             v.slices.forEachIndexed { i, (_, value) ->
-                val sweep = (value / total * 360).toFloat()
+                val sweep = (value / total * 360).toFloat() * grow
                 fill.color = palette[i % palette.size]
                 c.drawArc(rect, start, sweep, true, fill)
                 start += sweep
@@ -507,6 +537,165 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
             y += h + gap
         }
         return y - gap
+    }
+
+    // ---------------------------------------------------------------- блок-схема
+
+    private fun flow(v: Visual.Flow, y0: Float, inner: Float): Float {
+        val levels = VisualSpec.flowLevels(v)
+        val rows = v.nodes.groupBy { levels[it.id] ?: 0 }.toSortedMap()
+        val gapX = dp(10f); val gapY = dp(30f)
+        data class Box(val node: Visual.FlowNode, val rect: RectF, val layout: StaticLayout, val color: Int)
+        val boxes = HashMap<String, Box>()
+        var y = y0 + dp(4f)
+        var colorIndex = 0
+        for ((_, nodes) in rows) {
+            val n = nodes.size
+            val w = ((inner - gapX * (n - 1)) / n).coerceAtMost(inner * 0.7f)
+            val totalW = w * n + gapX * (n - 1)
+            var x = pad + (inner - totalW) / 2
+            var rowH = 0f
+            val made = nodes.map { node ->
+                val decision = node.kind == "decision"
+                val textW = if (decision) w * 0.62f else w - dp(16f)
+                val l = sl(node.text, if (node.kind == "start" || node.kind == "end") bold else text, textW, Layout.Alignment.ALIGN_CENTER, 4)
+                val h = l.height + if (decision) dp(34f) else dp(18f)
+                rowH = max(rowH, h)
+                val col = color(node.color, when (node.kind) {
+                    "start" -> 0xFF5BD18B.toInt(); "end" -> 0xFFFF6B6B.toInt(); "decision" -> 0xFFFFD166.toInt(); "io" -> 0xFF4D9DE0.toInt()
+                    "note" -> DIM; else -> palette[(colorIndex++) % palette.size]
+                })
+                val r = RectF(x, y, x + w, y + h)
+                x += w + gapX
+                Box(node, r, l, col)
+            }
+            // выравниваем по высоте строки
+            made.forEach { b -> val dy = (rowH - b.rect.height()) / 2; b.rect.offset(0f, dy); boxes[b.node.id] = b }
+            y += rowH + gapY
+        }
+        val bottom = y - gapY
+        // Связи — под блоками
+        val order = v.nodes.mapIndexed { i, n -> n.id to i }.toMap()
+        v.edges.forEach { e ->
+            val a = boxes[e.from] ?: return@forEach
+            val b = boxes[e.to] ?: return@forEach
+            val back = (order[e.to] ?: 0) <= (order[e.from] ?: 0) || b.rect.top <= a.rect.top
+            val label = e.label
+            ops += { c ->
+                stroke.color = 0xCCB8BCD6.toInt(); stroke.strokeWidth = dp(1.6f)
+                val path = Path()
+                val ex: Float; val ey: Float; val fx: Float; val fy: Float
+                if (!back) {
+                    val sx = a.rect.centerX(); val sy = a.rect.bottom
+                    ex = b.rect.centerX(); ey = b.rect.top
+                    val my = (sy + ey) / 2
+                    path.moveTo(sx, sy); path.cubicTo(sx, my, ex, my, ex, ey)
+                    fx = ex; fy = ey - dp(8f)
+                } else {
+                    // цикл: обходим справа
+                    val sx = a.rect.right; val sy = a.rect.centerY()
+                    ex = b.rect.right; ey = b.rect.centerY()
+                    val side = min(pad + inner + dp(6f), max(sx, ex) + dp(22f))
+                    path.moveTo(sx, sy); path.cubicTo(side, sy, side, ey, ex, ey)
+                    fx = ex + dp(8f); fy = ey
+                }
+                c.drawPath(path, stroke)
+                val ang = atan2((ey - fy).toDouble(), (ex - fx).toDouble())
+                val len = dp(8f)
+                val head = Path().apply {
+                    moveTo(ex, ey)
+                    lineTo((ex - len * cos(ang - 0.45)).toFloat(), (ey - len * sin(ang - 0.45)).toFloat())
+                    lineTo((ex - len * cos(ang + 0.45)).toFloat(), (ey - len * sin(ang + 0.45)).toFloat()); close()
+                }
+                fill.color = stroke.color; c.drawPath(head, fill)
+                if (label.isNotBlank()) {
+                    val lx = if (back) min(pad + inner - small.measureText(label), max(a.rect.right, b.rect.right) + dp(8f)) else (a.rect.centerX() + ex) / 2 + dp(4f)
+                    val ly = if (back) (a.rect.centerY() + ey) / 2 else (a.rect.bottom + ey) / 2 + dp(4f)
+                    val tw = small.measureText(label)
+                    fill.color = BG
+                    c.drawRoundRect(RectF(lx - dp(3f), ly - dp(11f), lx + tw + dp(3f), ly + dp(4f)), dp(4f), dp(4f), fill)
+                    small.color = 0xFFFFD166.toInt(); c.drawText(label, lx, ly, small); small.color = DIM
+                }
+            }
+        }
+        boxes.values.forEach { b ->
+            ops += { c ->
+                val r = b.rect
+                val p = Path()
+                when (b.node.kind) {
+                    "decision" -> { p.moveTo(r.centerX(), r.top); p.lineTo(r.right, r.centerY()); p.lineTo(r.centerX(), r.bottom); p.lineTo(r.left, r.centerY()); p.close() }
+                    "io" -> { val k = dp(10f); p.moveTo(r.left + k, r.top); p.lineTo(r.right, r.top); p.lineTo(r.right - k, r.bottom); p.lineTo(r.left, r.bottom); p.close() }
+                    "start", "end" -> p.addRoundRect(r, r.height() / 2, r.height() / 2, Path.Direction.CW)
+                    else -> p.addRoundRect(r, dp(10f), dp(10f), Path.Direction.CW)
+                }
+                fill.color = (b.color and 0x00FFFFFF) or 0x33000000
+                c.drawPath(p, fill)
+                stroke.color = b.color; stroke.strokeWidth = dp(1.8f)
+                if (b.node.kind == "note") stroke.pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(5f), dp(4f)), 0f)
+                c.drawPath(p, stroke)
+                stroke.pathEffect = null
+                drawLayout(c, b.layout, r.centerX() - b.layout.width / 2f, r.centerY() - b.layout.height / 2f)
+            }
+        }
+        return bottom + dp(4f)
+    }
+
+    // ---------------------------------------------------------------- карта мыслей
+
+    private fun mind(v: Visual.Mind, y0: Float, inner: Float): Float {
+        val root = v.root
+        val kids = root.children
+        val H = min(inner * 1.05f, dp(420f)).coerceAtLeast(dp(260f))
+        val cx = pad + inner / 2; val cy = y0 + H / 2
+        val r1x = inner * 0.30f; val r1y = H * 0.30f
+        val r2x = inner * 0.44f; val r2y = H * 0.44f
+        data class Pill(val l: StaticLayout, val x: Float, val y: Float, val color: Int, val main: Boolean)
+        val pills = ArrayList<Pill>()
+        data class Link(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val color: Int)
+        val links = ArrayList<Link>()
+        fun pill(textValue: String, paint: TextPaint, maxW: Float, x: Float, y: Float, color: Int, main: Boolean): Pill {
+            val want = min(maxW, paint.measureText(textValue) + dp(2f)).coerceAtLeast(dp(24f))
+            val l = sl(textValue, paint, want, Layout.Alignment.ALIGN_CENTER, 3)
+            val w = l.width.toFloat(); val h = l.height.toFloat()
+            // не выходить за края карточки
+            val px = x.coerceIn(pad + w / 2 + dp(8f), pad + inner - w / 2 - dp(8f))
+            val py = y.coerceIn(y0 + h / 2 + dp(8f), y0 + H - h / 2 - dp(8f))
+            return Pill(l, px, py, color, main).also { pills += it }
+        }
+        val n = kids.size.coerceAtLeast(1)
+        kids.forEachIndexed { i, k ->
+            val a = -Math.PI / 2 + 2 * Math.PI * i / n
+            val col = palette[i % palette.size]
+            val p1 = pill(k.text, text, inner * 0.27f, cx + (r1x * cos(a)).toFloat(), cy + (r1y * sin(a)).toFloat(), col, true)
+            links += Link(cx, cy, p1.x, p1.y, col)
+            val g = k.children.take(4)
+            g.forEachIndexed { j, gk ->
+                val spread = (2 * Math.PI / n) * 0.7
+                val aa = a + if (g.size == 1) 0.0 else -spread / 2 + spread * j / (g.size - 1)
+                val p2 = pill(gk.text, small, inner * 0.22f, cx + (r2x * cos(aa)).toFloat(), cy + (r2y * sin(aa)).toFloat(), col, false)
+                links += Link(p1.x, p1.y, p2.x, p2.y, col)
+            }
+        }
+        val center = pill(root.text.ifBlank { v.title }, bold, inner * 0.3f, cx, cy, 0xFF7C6CFF.toInt(), true)
+        ops += { c ->
+            for (l in links) {
+                stroke.color = (l.color and 0x00FFFFFF) or 0xAA000000.toInt(); stroke.strokeWidth = dp(2f)
+                val mx = (l.x1 + l.x2) / 2; val my = (l.y1 + l.y2) / 2
+                val p = Path().apply { moveTo(l.x1, l.y1); quadTo(mx + (l.y2 - l.y1) * 0.15f, my - (l.x2 - l.x1) * 0.15f, l.x2, l.y2) }
+                c.drawPath(p, stroke)
+            }
+            for (p in pills) {
+                val w = p.l.width.toFloat(); val h = p.l.height.toFloat()
+                val padX = if (p.main) dp(10f) else dp(7f); val padY = if (p.main) dp(7f) else dp(4f)
+                val r = RectF(p.x - w / 2 - padX, p.y - h / 2 - padY, p.x + w / 2 + padX, p.y + h / 2 + padY)
+                fill.color = if (p === center) p.color else if (p.main) (p.color and 0x00FFFFFF) or 0x55000000 else CARD
+                c.drawRoundRect(r, r.height() / 2, r.height() / 2, fill)
+                stroke.color = p.color; stroke.strokeWidth = dp(if (p.main) 1.8f else 1.2f)
+                c.drawRoundRect(r, r.height() / 2, r.height() / 2, stroke)
+                drawLayout(c, p.l, p.x - w / 2, p.y - h / 2)
+            }
+        }
+        return y0 + H
     }
 
     private fun drawing(v: Visual.Drawing, y0: Float, inner: Float): Float {

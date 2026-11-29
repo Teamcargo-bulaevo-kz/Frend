@@ -301,7 +301,12 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 put("role", "system")
                 put("content", client.systemPrompt())
             })
-            if ((!commandMode || AssistantPrompt.wantsVisual(prompt)) && PromptStore.builtInEnabled(context, PromptStore.VISUAL)) put(JSONObject().put("role", "system").put("content", AssistantPrompt.VISUAL_NOTE))
+            val visualLevel = PromptStore.visualLevel(context)
+            if (PromptStore.builtInEnabled(context, PromptStore.VISUAL) &&
+                PromptStore.wantVisualNote(visualLevel, commandMode, AssistantPrompt.wantsVisual(prompt), groups)) {
+                put(JSONObject().put("role", "system").put("content",
+                    AssistantPrompt.VISUAL_NOTE + if (visualLevel == "often") " " + AssistantPrompt.VISUAL_OFTEN else ""))
+            }
             if (AssistantPrompt.wantsBoard(prompt) && PromptStore.builtInEnabled(context, PromptStore.BOARD)) put(JSONObject().put("role", "system").put("content", AssistantPrompt.BOARD_NOTE))
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }

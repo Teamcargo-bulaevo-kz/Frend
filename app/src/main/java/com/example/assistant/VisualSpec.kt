@@ -20,6 +20,12 @@ sealed class Visual {
     data class Table(override val title: String, val columns: List<String>, val rows: List<List<String>>) : Visual()
     data class Node(val text: String, val note: String = "", val children: List<Node> = emptyList())
     data class Tree(override val title: String, val root: List<Node>) : Visual()
+    /** Карта мыслей: тема в центре, ветки лучами вокруг, у веток — свои веточки. */
+    data class Mind(override val title: String, val root: Node) : Visual()
+    /** Блок-схема: kind — start, end, step, decision (ромб), io (параллелограмм), note. */
+    data class FlowNode(val id: String, val text: String, val kind: String = "step", val color: String = "")
+    data class FlowEdge(val from: String, val to: String, val label: String = "")
+    data class Flow(override val title: String, val nodes: List<FlowNode>, val edges: List<FlowEdge>) : Visual()
     data class Item(val text: String, val note: String = "", val icon: String = "", val color: String = "", val value: Double? = null, val done: Boolean? = null)
     /** list — список с метками; steps — пронумерованные шаги; check — план с галочками; timeline — время → событие; progress — полоски 0..100. */
     data class ItemList(override val title: String, val kind: String, val items: List<Item>) : Visual()
@@ -67,7 +73,9 @@ object VisualSpec {
             "bar", "column", "columns", "hbar", "line", "area" -> chart(o, title, if (type == "column" || type == "columns") "bar" else if (type == "area") "line" else type)
             "pie", "donut", "ring" -> pie(o, title, type != "pie")
             "table" -> table(o, title)
-            "tree", "mindmap", "hierarchy", "org" -> tree(o, title)
+            "tree", "hierarchy", "org" -> tree(o, title)
+            "mind", "mindmap", "mind_map", "map", "карта" -> mind(o, title)
+            "flow", "flowchart", "process", "algorithm", "блок-схема", "схема" -> flow(o, title)
             "list", "steps", "check", "checklist", "plan", "todo", "timeline", "progress" -> list(o, title, when (type) {
                 "checklist", "plan", "todo" -> "check"; else -> type
             })
@@ -83,6 +91,7 @@ object VisualSpec {
     private fun guess(o: JSONObject, title: String): Visual? = when {
         o.has("columns") && o.has("rows") -> table(o, title)
         o.has("shapes") || o.has("steps") && o.optJSONArray("steps")?.optJSONObject(0)?.has("shapes") == true -> drawing(o, title)
+        o.has("nodes") && o.has("edges") -> flow(o, title)
         o.has("root") || o.has("children") -> tree(o, title)
         o.has("series") || o.has("labels") -> chart(o, title, "bar")
         o.has("data") -> pie(o, title, true)
@@ -189,6 +198,88 @@ object VisualSpec {
         }
         if (roots.isEmpty()) return null
         return Visual.Tree(title, roots)
+    }
+
+    private fun mind(o: JSONObject, title: String): Visual? {
+        val t = tree(o, title) as? Visual.Tree ?: return null
+        val root = if (t.root.size == 1) t.root[0] else Visual.Node(title.ifBlank { "Тема" }, "", t.root)
+        if (root.children.isEmpty()) return t
+        return Visual.Mind(title, root.copy(children = root.children.take(10)))
+    }
+
+    private fun flow(o: JSONObject, title: String): Visual? {
+        val nodes = ArrayList<Visual.FlowNode>()
+        val edges = ArrayList<Visual.FlowEdge>()
+        o.optJSONArray("nodes")?.let { a ->
+            for (i in 0 until a.length()) {
+                when (val n = a.opt(i)) {
+                    is JSONObject -> {
+                        val text = n.optString("text", n.optString("label", n.optString("name", ""))).take(100)
+                        val id = n.optString("id", "n$i").ifBlank { "n$i" }
+                        nodes += Visual.FlowNode(id, text.ifBlank { id }, flowKind(n.optString("kind", n.optString("type", n.optString("shape", "step")))), n.optString("color"))
+                    }
+                    is String -> nodes += Visual.FlowNode("n$i", n.take(100))
+                }
+            }
+        }
+        // Просто шаги по порядку: ["Старт", "Шаг", "Конец"]
+        if (nodes.isEmpty()) o.optJSONArray("steps")?.let { a ->
+            for (i in 0 until a.length()) {
+                val v = a.opt(i)
+                val text = if (v is JSONObject) v.optString("text", v.optString("label")) else v?.toString().orEmpty()
+                if (text.isNotBlank()) nodes += Visual.FlowNode("n$i", text.take(100), if (v is JSONObject) flowKind(v.optString("kind", "step")) else "step")
+            }
+            for (i in 0 until nodes.size - 1) edges += Visual.FlowEdge(nodes[i].id, nodes[i + 1].id)
+        }
+        if (nodes.isEmpty()) return null
+        val ids = nodes.map { it.id }.toSet()
+        o.optJSONArray("edges")?.let { a ->
+            for (i in 0 until a.length()) {
+                when (val e = a.opt(i)) {
+                    is JSONObject -> edges += Visual.FlowEdge(e.optString("from", e.optString("a")), e.optString("to", e.optString("b")), e.optString("label", e.optString("text")).take(30))
+                    is JSONArray -> edges += Visual.FlowEdge(e.optString(0), e.optString(1), e.optString(2, "").take(30))
+                    is String -> {
+                        // «a>b», «a->b:да»
+                        val m = Regex("^\\s*(.+?)\\s*-?>\\s*([^:]+?)\\s*(?::\\s*(.*))?$").find(e)
+                        if (m != null) edges += Visual.FlowEdge(m.groupValues[1], m.groupValues[2], m.groupValues[3].take(30))
+                    }
+                }
+            }
+        }
+        val good = edges.filter { it.from in ids && it.to in ids && it.from != it.to }.distinct().take(60)
+        // Узлы без связей, но заданные списком: соединяем по порядку, чтобы схема не рассыпалась
+        val linked = if (good.isEmpty() && nodes.size > 1) (0 until nodes.size - 1).map { Visual.FlowEdge(nodes[it].id, nodes[it + 1].id) } else good
+        return Visual.Flow(title, nodes.take(30), linked)
+    }
+
+    private fun flowKind(k: String): String = when (k.lowercase()) {
+        "start", "begin", "начало", "старт" -> "start"
+        "end", "stop", "finish", "конец", "финиш" -> "end"
+        "decision", "if", "condition", "question", "diamond", "условие", "ромб" -> "decision"
+        "io", "input", "output", "data", "ввод", "вывод" -> "io"
+        "note", "comment" -> "note"
+        else -> "step"
+    }
+
+    /**
+     * Уровни блок-схемы сверху вниз: уровень узла — длина самого длинного пути к нему от начала (обратные
+     * связи — циклы — не учитываются). Узлы одного уровня стоят в одной строке. Чистая логика, есть тесты.
+     */
+    fun flowLevels(f: Visual.Flow): Map<String, Int> {
+        val order = f.nodes.mapIndexed { i, n -> n.id to i }.toMap()
+        // Ребро «назад» (к узлу раньше по списку) считаем циклом и для уровней не используем
+        val forward = f.edges.filter { (order[it.to] ?: 0) > (order[it.from] ?: 0) }
+        val level = HashMap<String, Int>()
+        f.nodes.forEach { level[it.id] = 0 }
+        repeat(f.nodes.size) {
+            var changed = false
+            for (e in forward) {
+                val want = (level[e.from] ?: 0) + 1
+                if ((level[e.to] ?: 0) < want) { level[e.to] = want; changed = true }
+            }
+            if (!changed) return level
+        }
+        return level
     }
 
     private fun list(o: JSONObject, title: String, kind: String): Visual? {

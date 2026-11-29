@@ -377,3 +377,10 @@ This file is the persistent handoff point for every work session on this reposit
 - UI: `KitActivity` (каркас), `HubActivity`, `NotesActivity` (Room: добавлен только метод @Update в DAO — схема не менялась), `ExplorerActivity` (только просмотр, SQLite read-only), `PromptSkillsActivity` + `PromptStore` (свои указания, переключатели встроенных инструкций, режимы с триггерами). SettingsActivity: сворачиваемые разделы, новые разделы «Планировщик и сообщения», «Память, промпт и навыки», «Доска и чертёж».
 Тесты: `BoardAndScheduleTest` (245 тестов всего). Проверено: CI 46178740204 зелёный. На телефоне НЕ проверялось.
 Риски: на MIUI фоновый запуск чата мессенджера может требовать «Отображать всплывающие окна в фоне» (Разрешения приложения → Другие); если сообщение не ушло само — уведомление и чат скажут об этом. Шрифт «casual» есть не на всех прошивках (тогда обычный).
+
+## 2026-11-29 — Claude: больше наглядности (1.49)
+Владелец: «про диаграммы и визуализацию тоже не забывай, это очень удобно».
+- `Visual.Flow` (+ `VisualSpec.flowLevels` — уровни по самому длинному пути, обратные связи = циклы) и `Visual.Mind`; рисование в `VisualView.flow/mind`. «mindmap» теперь карта мыслей, «tree» — по-прежнему дерево.
+- Анимация роста столбцов, линий и круговых (`grow`, один раз на блок).
+- `PromptStore.visualLevel` (often/normal/rare) + `wantVisualNote`; `AssistantPrompt.VISUAL_OFTEN`; в VISUAL_NOTE описаны flow и mind.
+Тесты: `FlowAndMindTest`. На телефоне НЕ проверялось.

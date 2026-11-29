@@ -27,13 +27,16 @@ class HubActivity : KitActivity() {
             Tile("🗣", "Разговор голосом") { WakeWordService.startDialog(this); finish() },
             Tile("🧩", "Мини-приложения") { startActivity(Intent(this, SandboxActivity::class.java).putExtra(SandboxActivity.EXTRA_LIST, true)) }
         ))
-        group("Доска и чертёж", listOf(
+        group("Доска, схемы и диаграммы", listOf(
             Tile("🧑‍🏫", "Объясни на доске") { prefill("Объясни на доске по шагам: ") },
             Tile("📐", "Начерти чертёж") { prefill("Начерти чертёж с размерами: ") },
             Tile("📈", "График функции") { prefill("Построй на доске график функции y = ") },
             Tile("🔺", "Задача по геометрии") { prefill("Реши задачу по геометрии с чертежом на доске: ") },
-            Tile("🗺", "Схема / план") { prefill("Нарисуй схему: ") },
-            Tile("📊", "Диаграмма") { prefill("Покажи диаграммой: ") }
+            Tile("🔀", "Блок-схема") { prefill("Покажи блок-схемой: ") },
+            Tile("🧭", "Карта мыслей") { prefill("Сделай карту мыслей: ") },
+            Tile("📊", "Диаграмма") { prefill("Покажи диаграммой: ") },
+            Tile("📋", "Таблица / сравнение") { prefill("Сравни таблицей: ") },
+            Tile("🗺", "Схема / план") { prefill("Нарисуй схему: ") }
         ))
         group("Экран", listOf(
             Tile("👁", "Что на экране") { finish(); ScreenQuick.ask(this, 900L) },
