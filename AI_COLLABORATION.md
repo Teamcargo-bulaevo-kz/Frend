@@ -383,4 +383,4 @@ This file is the persistent handoff point for every work session on this reposit
 - `Visual.Flow` (+ `VisualSpec.flowLevels` — уровни по самому длинному пути, обратные связи = циклы) и `Visual.Mind`; рисование в `VisualView.flow/mind`. «mindmap» теперь карта мыслей, «tree» — по-прежнему дерево.
 - Анимация роста столбцов, линий и круговых (`grow`, один раз на блок).
 - `PromptStore.visualLevel` (often/normal/rare) + `wantVisualNote`; `AssistantPrompt.VISUAL_OFTEN`; в VISUAL_NOTE описаны flow и mind.
-Тесты: `FlowAndMindTest`. На телефоне НЕ проверялось.
+Тесты: `FlowAndMindTest`. Проверено: CI 46225140822 зелёный. На телефоне НЕ проверялось.
