@@ -417,4 +417,4 @@ This file is the persistent handoff point for every work session on this reposit
 - `GitHubApps`: репозитории (user/org, токен — приватные), README, applicationId (build.gradle[.kts]), сводки Groq, факты в базу, связь с установленными.
 - `FrendConnect`: протокол `com.frend.action.COMMAND` + meta-data `com.frend.capabilities`, поиск приёмников/экранов, `call` (ordered broadcast, ответ resultData), подсказка модели; функции модели `apps`, `app_command`; `PhoneActions.openLink` (geo:, tg:, spotify:, mailto: — без опасных схем).
 - Команды: `AppCommands` («изучи приложение …», «что умеет …», «мой гитхаб …», «защити/разреши приложение …»), каноны в features.tsv/FeatureCommands. Экран `AppsActivity`, плитка меню, раздел настроек.
-Тесты: `AppsModuleTest`. На телефоне НЕ проверялось.
+Тесты: `AppsModuleTest`. Проверено: CI 46379716545 зелёный. На телефоне НЕ проверялось.
