@@ -98,6 +98,39 @@ class SettingsActivity : AppCompatActivity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
+        // Поиск по всем настройкам: набери «ватсап», «яркость», «голос» — останется только нужное
+        val search = android.widget.EditText(this).apply {
+            hint = "🔍  Поиск в настройках"
+            textSize = 15f
+            setSingleLine()
+            setTextColor(ContextCompat.getColor(context, R.color.chat_text))
+            setHintTextColor(ContextCompat.getColor(context, R.color.chat_text_dim))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable?) { filter(e?.toString().orEmpty()) }
+                override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+                override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            })
+        }
+        sections.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+
+        if (!prefs.contains("settings_open")) openSections += "Главное"
+        section("Главное", "Самое нужное в одном месте: голос, управление экраном, сообщения по расписанию, наглядность, разрешения")
+        addSwitch("Слово активации", "Слушать фразу-обращение в фоне", WakeWordService.enabled(this)) { enabled ->
+            if (!enabled) WakeWordService.setEnabled(this, false)
+            else if (WakeWordService.hasMicPermission(this)) WakeWordService.setEnabled(this, true)
+            else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        addSwitch("Озвучивать ответы", "Ответы ассистента вслух", Speaker.enabled(this)) { Speaker.setEnabled(this, it) }
+        addSwitch("Управление экраном", "Сам нажимает, листает, вводит; кнопка «🤖» у края экрана", ScreenAgent.mode(this)) {
+            Toast.makeText(this, ScreenAgent.setMode(this, it).take(120), Toast.LENGTH_LONG).show()
+        }
+        addSwitch("Отправлять запланированные сообщения сами", "«Через 5 минут напиши…» — «Отправить» нажмётся само", Prefs.autoSendScheduled(this)) { Prefs.setAutoSendScheduled(this, it) }
+        addChoice("Подтверждение по расписанию", arrayOf("Выполнять сразу", "Спросить окном"), Prefs.scheduledConfirm(this), arrayOf("auto", "ask")) { Prefs.setScheduledConfirm(this, it) }
+        addChoice("Наглядные ответы", arrayOf("Почти всегда", "В беседе и по просьбе", "Только когда прошу"),
+            PromptStore.visualLevel(this), arrayOf("often", "normal", "rare")) { PromptStore.setVisualLevel(this, it) }
+        addAction("Выдать все разрешения через Shizuku", "Одной кнопкой: файлы, контакты, спец. возможности, окна из фона (MIUI)") { grantAllViaShizuku() }
+        addAction("Меню возможностей", "Всё, что умеет ассистент, — кнопками") { startActivity(Intent(this, HubActivity::class.java)) }
+
         section("Основные функции", "Включай только то, чем пользуешься")
         addSwitch("Фоновое слово активации", "Постоянно слушает ключевую фразу; расходует заряд и требует микрофон.", WakeWordService.enabled(this)) { enabled ->
             if (!enabled) WakeWordService.setEnabled(this, false)
@@ -126,6 +159,8 @@ class SettingsActivity : AppCompatActivity() {
         section("Планировщик и сообщения", "«Через 5 минут напиши Максиму в WhatsApp доброе утро», «в 23:00 выключи Wi-Fi», «каждый день в 7:30 включи мою волну». В назначенное время команда выполняется сама. Сообщение отправляет служба специальных возможностей: она нажимает «Отправить». Если телефон заблокирован паролем, команда ждёт разблокировки.")
         addSwitch("Отправлять запланированные сообщения сами", "Чат мессенджера откроется с текстом, и «Отправить» нажмётся автоматически.", Prefs.autoSendScheduled(this)) { Prefs.setAutoSendScheduled(this, it) }
         addSwitch("Отправлять и обычные «напиши …» сразу", "Без запланированного времени: ассистент сам нажмёт «Отправить». Выключено — текст подставляется, отправляешь ты.", Prefs.autoSendAlways(this)) { Prefs.setAutoSendAlways(this, it) }
+        addChoice("Подтверждение в назначенное время", arrayOf("Выполнять сразу (звонок, сообщение — сами)", "Спросить окном «Выполнить / Отмена»"),
+            Prefs.scheduledConfirm(this), arrayOf("auto", "ask")) { Prefs.setScheduledConfirm(this, it) }
         addAction("Запланированное", "Список, отмена и добавление") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) }
 
         section("Память, промпт и навыки", "Заметки, база знаний, свои указания модели, режимы, навыки и выученные фразы — каждое в своём экране.")
@@ -256,6 +291,8 @@ class SettingsActivity : AppCompatActivity() {
             ScreenAssist.live(this)) {
             Toast.makeText(this, ScreenAssist.setLive(this, it), Toast.LENGTH_LONG).show()
         }
+        addSwitch("Управление экраном", "Ассистент сам нажимает, листает, вводит и читает в любом приложении: «листай ленту», «ответь Максиму „хорошо“». У края экрана кнопка «🤖», разговор голосом не закрывается. Плитка в шторке — «Управление экраном».",
+            ScreenAgent.mode(this)) { Toast.makeText(this, ScreenAgent.setMode(this, it).take(120), Toast.LENGTH_LONG).show() }
         addSwitch("Чтение экрана по просьбе", "Разрешить смотреть на экран и нажимать по названию, когда просишь сам. Пароли не читаются.", Privacy.screenAllowed(this)) {
             Privacy.setScreenAllowed(this, it)
         }
@@ -501,7 +538,43 @@ class SettingsActivity : AppCompatActivity() {
             prefs.edit().putStringSet("settings_open", openSections.toSet()).apply()
         }
         content = body
+        sectionViews += SectionRef(headCard, body, title, "$title $subtitle")
     }
+
+    private class SectionRef(val head: View, val body: LinearLayout, val title: String, val text: String)
+    private val sectionViews = ArrayList<SectionRef>()
+
+    private fun textOf(v: View): String = when (v) {
+        is android.widget.EditText -> ""
+        is TextView -> v.text.toString()
+        is android.view.ViewGroup -> (0 until v.childCount).joinToString(" ") { textOf(v.getChildAt(it)) }
+        else -> ""
+    }
+
+    /** Оставляет только пункты, где есть все слова запроса; пустой запрос — всё как было. */
+    private fun filter(query: String) {
+        val words = TextMatch.normalize(query).split(' ').filter { it.isNotEmpty() }
+        for (ref in sectionViews) {
+            val head = ref.head; val body = ref.body; val text = ref.text
+            if (words.isEmpty()) {
+                head.visibility = View.VISIBLE
+                for (i in 0 until body.childCount) body.getChildAt(i).visibility = View.VISIBLE
+                body.visibility = if (ref.title in openSections) View.VISIBLE else View.GONE
+                continue
+            }
+            val headMatch = TextMatch.normalize(text).let { t -> words.all { t.contains(it) } }
+            var any = false
+            for (i in 0 until body.childCount) {
+                val child = body.getChildAt(i)
+                val m = headMatch || TextMatch.normalize(textOf(child)).let { t -> words.all { t.contains(it) } }
+                child.visibility = if (m) View.VISIBLE else View.GONE
+                any = any || m
+            }
+            head.visibility = if (any) View.VISIBLE else View.GONE
+            body.visibility = if (any) View.VISIBLE else View.GONE
+        }
+    }
+
 
     /** Первое предложение описания — для свёрнутого вида. */
     private fun shortText(s: String): String {

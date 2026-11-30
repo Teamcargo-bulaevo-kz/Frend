@@ -30,7 +30,7 @@ object ScreenAssist {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_LIVE, on).apply()
         if (on) Privacy.setScreenAllowed(context, true)
         val service = AssistantAccessibilityService.instance
-        android.os.Handler(android.os.Looper.getMainLooper()).post { ScreenOverlay.setBubble(context, on) }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { ScreenOverlay.setBubble(context, on || ScreenAgent.mode(context)) }
         if (service == null) return needService()
         return if (on) "Живой экран включён: спрашивай про то, что видно, — я смотрю на экран. У края экрана кнопки «?» (спросить) и «Aあ» (перевести)."
         else "Живой экран выключен"

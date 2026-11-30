@@ -20,14 +20,43 @@ object PhoneActions {
     private val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
 
     /** Запускает экран/приложение. false — если подходящего приложения на телефоне нет. */
-    internal fun launch(context: Context, intent: Intent): Boolean = try {
+    /** Что открывали последним (для проверки, что окно действительно открылось). */
+    @Volatile var lastLaunch: Pair<Intent, Long>? = null
+
+    internal fun launch(context: Context, intent: Intent): Boolean {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        true
-    } catch (e: ActivityNotFoundException) {
-        false
-    } catch (e: SecurityException) {
-        false
+        lastLaunch = intent to System.currentTimeMillis()
+        // Приложение в фоне (выполняется по расписанию, голосом при выключенном экране): обычный запуск система
+        // молча отбрасывает — открываем через Shizuku от имени оболочки
+        if (!AppState.foreground && shellStart(context, intent)) return true
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            shellStart(context, intent)
+        } catch (e: SecurityException) {
+            shellStart(context, intent)
+        }
+    }
+
+    /** am start через Shizuku. Только просмотр ссылки, звонок, набор и сообщение — см. ShellPolicy. */
+    internal fun shellStart(context: Context, intent: Intent): Boolean {
+        val action = intent.action ?: return false
+        if (action !in setOf(Intent.ACTION_VIEW, Intent.ACTION_CALL, Intent.ACTION_DIAL, Intent.ACTION_SENDTO)) return false
+        val data = intent.dataString ?: return false
+        if (!Shell.available(context)) return false
+        val safe = shellSafeUri(data)
+        val cmd = "am start -a $action -d $safe" + (intent.`package`?.let { " -p $it" } ?: "")
+        return try { Shell.control(context, cmd, 8000).let { it.ok && !ShellPolicy.looksLikeError(it.output) } } catch (_: Exception) { false }
+    }
+
+    /** Ссылка без символов, которые оболочка поняла бы по-своему (кавычки, скобки, &, $…). Чистый Kotlin, тесты. */
+    fun shellSafeUri(uri: String): String = buildString {
+        for (ch in uri) append(when (ch) {
+            '\'' -> "%27"; '(' -> "%28"; ')' -> "%29"; '!' -> "%21"; '*' -> "%2A"; '&' -> "%26"; '$' -> "%24"; ';' -> "%3B"
+            '|' -> "%7C"; '<' -> "%3C"; '>' -> "%3E"; '`' -> "%60"; '"' -> "%22"; '{' -> "%7B"; '}' -> "%7D"; '\\' -> "%5C"
+            ' ' -> "%20"; '\n' -> "%0A"; '\r' -> ""; else -> ch.toString()
+        })
     }
 
     // ---------------------------------------------------------------- будильник

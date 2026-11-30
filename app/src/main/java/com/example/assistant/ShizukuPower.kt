@@ -39,6 +39,12 @@ object ShizukuPower {
         add("GET_USAGE_STATS" to "История использования приложений")
         add("WRITE_SETTINGS" to "Изменение системных настроек")
         add("SYSTEM_ALERT_WINDOW" to "Поверх других окон")
+        if (Build.VERSION.SDK_INT >= 34) add("USE_FULL_SCREEN_INTENT" to "Окно поверх блокировки по расписанию")
+        // MIUI/HyperOS: свои запреты — «Всплывающие окна в фоне» и «Показ на экране блокировки»
+        if (Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")) {
+            add("10021" to "MIUI: открывать окна из фона")
+            add("10020" to "MIUI: показ на экране блокировки")
+        }
     }
 
     private fun granted(context: Context, perm: String) =

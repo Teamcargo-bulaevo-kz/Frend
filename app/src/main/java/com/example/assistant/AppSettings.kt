@@ -128,5 +128,19 @@ class AssistantApp : android.app.Application() {
         MusicFiles.init(this)
         MusicSettings.init(this)
         PlayLog.init(this)
+        registerActivityLifecycleCallbacks(AppState)
     }
+}
+
+/** Видно ли сейчас хоть одно окно приложения: из фона Android (и MIUI) не даёт открывать чужие окна. */
+object AppState : android.app.Application.ActivityLifecycleCallbacks {
+    @Volatile private var started = 0
+    val foreground: Boolean get() = started > 0
+    override fun onActivityStarted(a: android.app.Activity) { started++ }
+    override fun onActivityStopped(a: android.app.Activity) { started = (started - 1).coerceAtLeast(0) }
+    override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+    override fun onActivityResumed(a: android.app.Activity) {}
+    override fun onActivityPaused(a: android.app.Activity) {}
+    override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+    override fun onActivityDestroyed(a: android.app.Activity) {}
 }

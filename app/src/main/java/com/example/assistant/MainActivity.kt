@@ -442,7 +442,19 @@ class MainActivity : AppCompatActivity() {
         bar.addView(chip("?  Что на экране") { moveTaskToBack(true); ScreenQuick.ask(this, 900L) })
         liveChip = chip(liveLabel()) { ScreenQuick.toggleLive(this); liveChip?.text = liveLabel() }
         bar.addView(liveChip)
+        // Третья: управление экраном — вкл/выкл; включили — чат сворачивается, говори задание
+        var agentChip: TextView? = null
+        agentChip = chip(agentLabel()) {
+            val on = ScreenAgent.toggle(this)
+            agentChip?.text = agentLabel()
+            Toast.makeText(this, if (on) "Говори, что сделать на экране" else "Управление экраном выключено", Toast.LENGTH_SHORT).show()
+            if (on && AssistantAccessibilityService.instance != null) moveTaskToBack(true)
+        }
+        bar.addView(agentChip)
+        bar.addView(chip("⏰  Запланировано") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) })
     }
+
+    private fun agentLabel() = if (ScreenAgent.mode(this)) "🤖  Управление: вкл" else "🤖  Управление экраном"
 
     private fun liveLabel() = if (ScreenAssist.live(this)) "◉  Живой экран: вкл" else "○  Живой экран: выкл"
 

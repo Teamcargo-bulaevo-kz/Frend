@@ -26,16 +26,18 @@ class PromptSkillsActivity : KitActivity() {
 
     override fun build() {
         headerActions.removeAllViews()
-        headerButton("+", "Добавить") { if (tab == 1) editSkill(null) else if (tab == 0) editInstruction(null) else toast("Выученное пополняется само") }
+        headerButton("+", "Добавить") {
+            when (tab) { 1 -> editSkill(null); 0 -> editInstruction(null); 2 -> toast("Попроси что-нибудь сделать на экране, потом скажи «сохрани как сценарий …»"); else -> toast("Выученное пополняется само") }
+        }
         val tabs = MaterialButtonToggleGroup(this).apply { isSingleSelection = true; isSelectionRequired = true }
-        listOf("Промпт", "Навыки", "Выученное").forEachIndexed { i, t ->
+        listOf("Промпт", "Навыки", "Сценарии", "Выученное").forEachIndexed { i, t ->
             tabs.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { id = 2000 + i; text = t; isAllCaps = false },
                 LinearLayout.LayoutParams(0, -2, 1f))
         }
         tabs.check(2000 + tab)
         tabs.addOnButtonCheckedListener { _, id, checked -> if (checked && id - 2000 != tab) { tab = id - 2000; rebuild() } }
         content.addView(tabs, LinearLayout.LayoutParams(-1, -2))
-        when (tab) { 0 -> prompt(); 1 -> skills(); else -> learned() }
+        when (tab) { 0 -> prompt(); 1 -> skills(); 2 -> screenScripts(); else -> learned() }
     }
 
     // ---------------------------------------------------------------- промпт
@@ -132,6 +134,27 @@ class PromptSkillsActivity : KitActivity() {
             OfflineBrain.saveSkill(applicationContext, Skill(n, PromptStore.splitTriggers(t).ifEmpty { listOf(n.lowercase()) },
                 st.lines().map { it.trim().trimStart('-', '•', ' ') }.filter { it.isNotEmpty() }, a, s?.enabled ?: true))
             rebuild()
+        }
+    }
+
+    // ---------------------------------------------------------------- сценарии экрана
+
+    private fun screenScripts() {
+        section("Сценарии экрана", "Что ассистент делал на экране и сохранил: «листай ленту», «ответь Максиму». Запускаются без модели и без интернета. Попроси что-нибудь на экране, потом скажи «сохрани как сценарий …». Файлы — Assistant/Сценарии.")
+        val list = ScreenAgent.scripts(this)
+        if (list.isEmpty()) { empty("Сценариев пока нет."); return }
+        list.forEach { sc ->
+            val c = card()
+            c.addView(label(sc.name, 15.5f, bold = true))
+            c.addView(label("Задача: ${sc.goal.ifBlank { "—" }} · шагов: ${AgentScript.cost(sc.steps)}", 12.5f, dim = true))
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun small(t: String, a: () -> Unit) = actions.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = t; isAllCaps = false; textSize = 13.5f; setOnClickListener { a() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+            small("Запустить") { run("запусти сценарий ${sc.name}") }
+            small("Шаги") { showText(sc.name, AgentScript.toJson(sc.steps).toString(2)) }
+            small("Удалить") { confirm("Удалить сценарий «${sc.name}»?") { ScreenAgent.deleteScript(this, sc.name); rebuild() } }
+            c.addView(actions)
         }
     }
 

@@ -283,6 +283,27 @@ class AssistantAccessibilityService : AccessibilityService() {
         return if (tap(r.exactCenterX(), r.exactCenterY())) "Нажал «${nodeText(node).take(40)}»" else "Не получилось нажать «$query»."
     }
 
+    /** Свайп по экрану для «Управления экраном»: up — следующее видео/вниз по ленте, down — назад, left/right. */
+    fun swipeDir(dir: String): Boolean = when (dir) {
+        "down" -> swipe(0.5f, 0.28f, 0.5f, 0.78f)
+        "left" -> swipe(0.85f, 0.5f, 0.15f, 0.5f)
+        "right" -> swipe(0.15f, 0.5f, 0.85f, 0.5f)
+        else -> swipe(0.5f, 0.78f, 0.5f, 0.25f)
+    }
+
+    /** Долгое нажатие в точке. */
+    fun longPress(x: Float, y: Float): Boolean {
+        if (x < 0 || y < 0) return false
+        val path = android.graphics.Path().apply { moveTo(x, y) }
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 750)).build()
+        return dispatchGesture(gesture, null, null)
+    }
+
+    /** Долгое нажатие элемента: действием доступности, иначе жестом в его центре. */
+    fun longPressNode(u: UiNode): Boolean =
+        u.node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) || longPress(u.rect.exactCenterX(), u.rect.exactCenterY())
+
     /** Касание экрана в точке (нужна возможность жестов в службе). */
     fun tap(x: Float, y: Float): Boolean {
         if (x < 0 || y < 0) return false

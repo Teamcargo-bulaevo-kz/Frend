@@ -34,6 +34,8 @@ object ScreenOverlay {
     private var translationPackage = ""
     private var card: View? = null
     private var bubble: View? = null
+    private var agentBar: View? = null
+    private var agentText: TextView? = null
     private val hideCard = Runnable { removeCard() }
 
     private fun wm(context: Context) = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -191,8 +193,11 @@ object ScreenOverlay {
         }
         val ask = button("?") { ScreenAssist.askByVoice(s) }
         val translate = button("Aあ") { ScreenAssist.translateFromBubble(s) }
+        // Третья: управление экраном — сказать задачу голосом («листай ленту», «ответь Максиму „хорошо“»)
+        val agent = button("🤖") { ScreenAgent.askByVoice(s) }
         column.addView(ask)
         column.addView(translate)
+        if (ScreenAgent.mode(s)) column.addView(agent)
         val dm = s.resources.displayMetrics
         val p = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
             x = dm.widthPixels - dp(s, 56); y = (dm.heightPixels * 0.45).toInt()
@@ -217,8 +222,50 @@ object ScreenOverlay {
         }
         ask.setOnTouchListener(drag)
         translate.setOnTouchListener(drag)
+        agent.setOnTouchListener(drag)
         try { wm(s).addView(column, p); bubble = column } catch (_: Exception) {}
     }
+
+    /** Пересобрать кнопки у края (включили или выключили управление экраном). */
+    fun refreshBubble(context: Context) {
+        removeBubble()
+        if (bubbleEnabled(context)) showBubble()
+    }
+
+    // ---------------------------------------------------------------- управление экраном
+
+    /** Полоска сверху: что делает ассистент, и «■ Стоп». Касания мимо неё идут в приложение. */
+    fun showAgentBar(text: String) {
+        val s = service() ?: return
+        agentText?.let { it.text = text; return }
+        val row = LinearLayout(s).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.argb(235, 22, 22, 34), dp(s, 16).toFloat())
+            setPadding(dp(s, 12), dp(s, 6), dp(s, 6), dp(s, 6))
+        }
+        val t = TextView(s).apply { this.text = text; setTextColor(Color.WHITE); textSize = 13.5f; maxLines = 2 }
+        row.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(s).apply {
+            this.text = "■ Стоп"; setTextColor(Color.rgb(255, 140, 140)); textSize = 14f
+            setPadding(dp(s, 12), dp(s, 6), dp(s, 10), dp(s, 6))
+            setOnClickListener { ScreenAgent.stop() }
+        })
+        val dm = s.resources.displayMetrics
+        val p = params((dm.widthPixels * 0.86).toInt(), WindowManager.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(s, 30)
+        }
+        try { wm(s).addView(row, p); agentBar = row; agentText = t } catch (_: Exception) {}
+    }
+
+    fun removeAgentBar() {
+        agentBar?.let { v -> service()?.let { try { wm(it).removeView(v) } catch (_: Exception) {} } }
+        agentBar = null; agentText = null
+    }
+
+    /** Прямоугольник полоски на экране — чтобы жест не попал в неё. */
+    fun agentBarRect(): Rect? = agentBar?.let { v -> IntArray(2).also { v.getLocationOnScreen(it) }.let { Rect(it[0], it[1], it[0] + v.width, it[1] + v.height) } }
 
     fun removeBubble() {
         bubble?.let { v -> service()?.let { try { wm(it).removeView(v) } catch (_: Exception) {} } }
@@ -320,7 +367,7 @@ object ScreenOverlay {
 
     /** Прячет наши окна, чтобы они не попали на снимок. true — было что прятать. */
     fun hideTemporarily(): Boolean {
-        val views = listOfNotNull(translation, card, bubble, guideLayer, guideCard).filter { it.visibility == View.VISIBLE }
+        val views = listOfNotNull(translation, card, bubble, guideLayer, guideCard, agentBar).filter { it.visibility == View.VISIBLE }
         views.forEach { it.visibility = View.INVISIBLE }
         hiddenViews = views
         return views.isNotEmpty()
@@ -332,6 +379,6 @@ object ScreenOverlay {
     }
 
     fun removeAll() {
-        removeTranslation(); removeCard(); removeBubble(); removeGuide()
+        removeTranslation(); removeCard(); removeBubble(); removeGuide(); removeAgentBar()
     }
 }

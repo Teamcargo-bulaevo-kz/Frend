@@ -54,6 +54,8 @@
     <!-- Фоновая работа: кнопка голоса в шторке, возвращается после перезагрузки -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
 
     <!-- Какие приложения ассистент может видеть и открывать (Android 11+) -->
     <queries>
@@ -81,6 +83,15 @@
         android:label="Assistant"
         android:theme="@style/Theme.Assistant">
 
+        <activity
+            android:name=".ScheduledRunActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="com.example.assistant.scheduled"
+            android:label="Запланированное" />
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />
         <activity android:name=".NotesActivity" android:exported="false" android:label="Заметки и память" />
         <activity android:name=".ExplorerActivity" android:exported="false" android:label="Проводник" />
@@ -212,6 +223,17 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_eye"
             android:label="Что на экране"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".AgentTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_agent"
+            android:label="Управление экраном"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

@@ -108,3 +108,14 @@ class LiveScreenTile : QuickActionTile() {
         qsTile?.apply { state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; updateTile() }
     }
 }
+
+/** Плитка «Управление экраном»: ассистент сам нажимает, листает и вводит; разговор голосом. Вкл/выкл. */
+class AgentTile : QuickActionTile() {
+    override val title = "Управление экраном"
+    override fun active() = ScreenAgent.mode(this)
+    override fun act() {
+        val on = ScreenAgent.toggle(this)
+        android.widget.Toast.makeText(this, if (on) "Управление экраном: говори, что сделать" else "Управление экраном выключено", android.widget.Toast.LENGTH_SHORT).show()
+        qsTile?.apply { state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; updateTile() }
+    }
+}

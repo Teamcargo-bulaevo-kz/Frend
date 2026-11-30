@@ -40,7 +40,7 @@ object ShellPolicy {
      */
     fun isControl(command: String, own: String): Boolean {
         val c = command.trim()
-        if (c.isEmpty() || c.length > 400) return false
+        if (c.isEmpty() || c.length > 2000) return false
         if (forbidden.containsMatchIn(c)) return false
         val pkg = Regex.escape(own)
         val control = listOf(
@@ -58,11 +58,14 @@ object ShellPolicy {
             Regex("""settings get (global|secure|system) [a-z_]+"""),
             Regex("""settings put (global|secure|system) ($settingKeys) [A-Za-z0-9._/:\-]{1,300}"""),
             Regex("""pm grant $pkg android\.permission\.[A-Z_]+"""),
-            Regex("""appops set $pkg [A-Z_]+ (allow|deny|default|ignore)"""),
+            Regex("""appops set $pkg ([A-Z_]+|100\d\d) (allow|deny|default|ignore)"""),
             Regex("""am force-stop (?!android$|com\.android\.systemui$|$pkg$|com\.android\.phone$)[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+"""),
             Regex("""am broadcast -a android\.intent\.action\.AIRPLANE_MODE --ez state (true|false)"""),
             Regex("""input keyevent \d{1,3}"""),
-            Regex("""wm dismiss-keyguard""")
+            Regex("""wm dismiss-keyguard"""),
+            // Открыть чат, звонок или наше окно, когда приложение в фоне (Android и MIUI запрещают это обычным способом)
+            Regex("""am start -a android\.intent\.action\.(VIEW|CALL|DIAL|SENDTO) -d [a-z][a-z0-9+.\-]*:[^\s]{1,1800}( -p [A-Za-z0-9_.]+)?"""),
+            Regex("""am start -n $pkg/[A-Za-z0-9_.]+( --ei id \d{1,9})?""")
         )
         return control.any { it.matches(c) }
     }

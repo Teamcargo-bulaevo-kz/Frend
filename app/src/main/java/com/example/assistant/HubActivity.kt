@@ -42,7 +42,9 @@ class HubActivity : KitActivity() {
             Tile("👁", "Что на экране") { finish(); ScreenQuick.ask(this, 900L) },
             Tile("Aあ", "Перевести экран") { finish(); ScreenQuick.translate(this, 900L) },
             Tile("📡", "Живой экран") { ScreenQuick.toggleLive(this) },
-            Tile("🖐", "Сделай за меня") { prefill("Сделай на экране: ") }
+            Tile("🤖", if (ScreenAgent.mode(this)) "Управление: вкл" else "Управление экраном") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
+            Tile("🖐", "Сделай за меня") { prefill("На экране ") },
+            Tile("📜", "Сценарии экрана") { run("мои сценарии") }
         ))
         group("Телефон", listOf(
             Tile("📱", "Сводка телефона") { run("состояние телефона") },
@@ -112,7 +114,16 @@ class HubActivity : KitActivity() {
         else b.setItems(items) { _, i ->
             confirm("Отменить «${jobs[i].command}»?", "Отменить") { toast(ScheduledCommands.cancel(this, jobs[i].command)) }
         }
-        b.setPositiveButton("Добавить") { _, _ -> addScheduled() }.setNegativeButton("Закрыть", null).show()
+        b.setPositiveButton("Добавить") { _, _ -> addScheduled() }.setNegativeButton("Закрыть", null)
+            .setNeutralButton("Что выполнено") { _, _ -> history() }.show()
+    }
+
+    /** Журнал: что и с каким результатом выполнилось по расписанию. */
+    private fun history() {
+        val list = ScheduledCommands.history(this)
+        val f = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("ru"))
+        val text = if (list.isEmpty()) "Пока ничего не выполнялось." else list.joinToString("\n\n") { "${f.format(java.util.Date(it.at))} — ${it.command}\n${it.result}" }
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Выполнено по расписанию").setMessage(text).setPositiveButton("OK", null).show()
     }
 
     private fun addScheduled() {

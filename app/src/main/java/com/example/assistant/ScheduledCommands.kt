@@ -121,7 +121,14 @@ object ScheduledCommands {
             at = cal.timeInMillis
             t = (t.substring(0, m.range.first) + " " + t.substring(m.range.last + 1)).trim()
         }
-        val command = t.replace(Regex("\\s+"), " ").trim().removePrefix("и ").removePrefix("пусть ").trim()
+        var command = t.replace(Regex("\\s+"), " ").trim()
+        // Вежливые и служебные слова в начале: «можешь написать…», «пожалуйста, позвони…», «пятница, …»
+        val fillers = setOf("и", "пусть", "можешь", "сможешь", "можно", "пожалуйста", "давай", "ты", "мне", "нужно", "надо", "необходимо",
+            "будь", "добр", "любезен", "плиз", "эй", "слушай", "пятница", "джарвис", "ассистент", "сам", "сама", "тогда", "потом", "а", "ну")
+        while (true) {
+            val first = command.substringBefore(' ')
+            if (first in fillers && command.contains(' ')) command = command.substringAfter(' ').trim() else break
+        }
         if (command.length < 3) return null
         if (excluded.any { command.contains(it) }) return null
         // «выключи музыку через 20 минут» — это таймер сна плеера, у него своя команда
@@ -149,7 +156,8 @@ object ScheduledCommands {
     /** Команде нужен разблокированный экран: сообщения, звонки, открытие приложений. */
     fun needsScreen(command: String): Boolean {
         val t = TextMatch.normalize(command)
-        return listOf("напиш", "отправ", "пришли", "скинь", "сообщ", "ватсап", "whatsapp", "телеграм", "позвон", "набер", "открой", "запуст", "покажи", "сфоткай", "экран")
+        return listOf("напиш", "отправ", "пришли", "скинь", "сообщ", "ватсап", "whatsapp", "телеграм", "позвон", "набер", "открой", "запуст", "покажи", "сфоткай", "экран",
+            "листа", "пролист", "тикток", "ютуб", "нажми", "прочитай сообщ", "ответь")
             .any { t.contains(it) }
     }
 
@@ -270,7 +278,13 @@ object ScheduledCommands {
 
     // ---------------------------------------------------------------- выполнение
 
-    /** Сработал будильник: будим экран, выполняем или ждём разблокировки. */
+    /** Задача, ждущая разблокировки или подтверждения. */
+    fun waiting(context: Context): List<Job> = load(context, KEY_WAITING)
+
+    /**
+     * Сработал будильник. Командам, которым нужен экран (сообщение, звонок, приложение), — окно поверх
+     * блокировки: оно включает экран, просит разблокировать (или подтвердить) и выполняет. Остальное — сразу.
+     */
     fun fire(context: Context, id: Int, done: () -> Unit) {
         val app = context.applicationContext
         val job = jobs(app).firstOrNull { it.id == id } ?: run { done(); return }
@@ -282,39 +296,125 @@ object ScheduledCommands {
         scope.launch {
             try {
                 val needScreen = needsScreen(job.command)
-                if (needScreen) wakeScreen(app)
-                if (needScreen && locked(app)) {
-                    save(app, KEY_WAITING, load(app, KEY_WAITING) + job)
-                    notifyWaiting(app, job)
-                } else execute(app, job.command)
+                val ask = Prefs.scheduledConfirm(app) == "ask"
+                if (ask || (needScreen && (locked(app) || !screenOn(app)))) {
+                    if (needScreen) wakeScreen(app)
+                    if (!ask && !locked(app)) { execute(app, job.command, job.id); return@launch }
+                    save(app, KEY_WAITING, load(app, KEY_WAITING).filter { it.id != job.id } + job)
+                    openRunWindow(app, job, ask)
+                } else execute(app, job.command, job.id)
             } finally { done() }
         }
     }
 
-    /** Телефон разблокировали (или нажали «Выполнить сейчас»): выполняем ждущие команды. */
-    fun runWaiting(context: Context) {
-        val app = context.applicationContext
-        val waiting = load(app, KEY_WAITING)
-        if (waiting.isEmpty()) return
-        save(app, KEY_WAITING, emptyList())
-        val fresh = waiting.filter { System.currentTimeMillis() - it.at < 6 * 3600_000L }
-        scope.launch { fresh.forEach { execute(app, it.command); delay(1500) } }
+    /** Окно «Пора: …» поверх блокировки: обычным запуском, через Shizuku или полноэкранным уведомлением. */
+    private fun openRunWindow(context: Context, job: Job, ask: Boolean) {
+        val intent = Intent(context, ScheduledRunActivity::class.java).putExtra("id", job.id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        notifyWaiting(context, job, ask)
+        try { context.startActivity(intent) } catch (_: Exception) {}
+        if (Shell.available(context)) {
+            try { Shell.control(context, "am start -n ${context.packageName}/${ScheduledRunActivity::class.java.name} --ei id ${job.id}", 6000) } catch (_: Exception) {}
+        }
     }
 
-    private suspend fun execute(context: Context, command: String) {
+    /** Телефон разблокировали: выполняем ждущее (если оно не ждёт подтверждения в окне). */
+    fun runWaiting(context: Context) {
+        val app = context.applicationContext
+        if (Prefs.scheduledConfirm(app) == "ask") return
+        val fresh = takeWaiting(app, null)
+        scope.launch { fresh.forEach { execute(app, it.command, it.id); delay(1500) } }
+    }
+
+    /** Забирает ждущие задачи (одну по id или все свежие). */
+    fun takeWaiting(context: Context, id: Int?): List<Job> {
+        val all = load(context, KEY_WAITING)
+        val picked = if (id == null) all else all.filter { it.id == id }
+        save(context, KEY_WAITING, all - picked.toSet())
+        cancelNotice(context, picked)
+        return picked.filter { System.currentTimeMillis() - it.at < 6 * 3600_000L }
+    }
+
+    private fun cancelNotice(context: Context, jobs: List<Job>) {
+        val m = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        jobs.forEach { m.cancel(it.id) }
+    }
+
+    /** Выполняет команду. Подтверждение («Позвонить маме? Да/нет») даётся само: время и команду назначил хозяин. */
+    suspend fun execute(context: Context, command: String, id: Int = 0) {
         val app = context.applicationContext
         AutoSend.arm(if (Prefs.autoSendScheduled(app)) 45_000L else 0L)
-        val answer = try {
-            AssistantRepository(app, BuildConfig.GROQ_API_KEY).handle(command)
+        PhoneActions.lastLaunch = null
+        val started = System.currentTimeMillis()
+        var answer = try {
+            val repo = AssistantRepository(app, BuildConfig.GROQ_API_KEY)
+            var a = repo.handle(command)
+            if (a.trimEnd().endsWith("Скажи «да» или «нет».")) a = repo.handle("да")
+            a
         } catch (e: Exception) { FriendlyError.text(e) } finally { AutoSend.arm(0L) }
+        // Окно должно было открыться (чат, звонок), но система не пустила — честно говорим и даём кнопку
+        val opened = verifyOpened(app, started)
+        if (opened == false) {
+            answer += "\nОкно не открылось: телефон не дал открыть его из фона. Нажми «Выполнить сейчас» в уведомлении." +
+                if (!Shell.available(app)) " Чтобы такое работало само, запусти Shizuku или разреши «Всплывающие окна в фоне» (Настройки MIUI → Приложения → Assistant → Другие разрешения)." else ""
+            val job = Job(if (id > 0) id else 9000 + (System.currentTimeMillis() % 1000).toInt(), command, System.currentTimeMillis())
+            save(app, KEY_WAITING, load(app, KEY_WAITING).filter { it.id != job.id } + job)
+            notifyWaiting(app, job, ask = false, failed = true)
+        }
         ChatHistory.append(app, "user", "⏰ $command")
         ChatHistory.append(app, "assistant", answer)
         ChatHistory.onChanged?.invoke()
-        ReminderReceiver.notify(app, VisualSpec.plain(answer).take(400), "Выполнено по расписанию: $command".take(80))
+        log(app, command, VisualSpec.plain(answer))
+        if (opened != false) ReminderReceiver.notify(app, VisualSpec.plain(answer).take(400), "✓ Выполнено по расписанию: $command".take(80))
     }
+
+    /** null — проверять нечего; true — нужное окно открылось; false — запуск был, но окна нет. */
+    private suspend fun verifyOpened(context: Context, since: Long): Boolean? {
+        val (intent, at) = PhoneActions.lastLaunch ?: return null
+        if (at < since) return null
+        val service = AssistantAccessibilityService.instance
+        val wantPkg = intent.`package`
+        repeat(8) {
+            delay(500)
+            if (intent.action == Intent.ACTION_CALL) {
+                val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+                @Suppress("DEPRECATION")
+                val state = try { tm.callState } catch (_: Exception) { -1 }
+                if (state == android.telephony.TelephonyManager.CALL_STATE_OFFHOOK || state == android.telephony.TelephonyManager.CALL_STATE_RINGING) return true
+                if (state == -1) return null
+            } else {
+                service ?: return null
+                val pkg = withContext(Dispatchers.Main) { service.currentPackage() }
+                if (wantPkg != null && pkg == wantPkg) return true
+                if (wantPkg == null && pkg.isNotEmpty() && pkg != context.packageName && !pkg.contains("launcher") && !pkg.contains("systemui")) return true
+            }
+        }
+        return false
+    }
+
+    // ---------------------------------------------------------------- журнал
+
+    data class LogEntry(val at: Long, val command: String, val result: String)
+
+    private fun log(context: Context, command: String, result: String) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val a = try { JSONArray(p.getString("scheduled_log", "[]")) } catch (_: Exception) { JSONArray() }
+        a.put(JSONObject().put("at", System.currentTimeMillis()).put("command", command).put("result", result.take(300)))
+        val keep = JSONArray(); val from = (a.length() - 20).coerceAtLeast(0)
+        for (i in from until a.length()) keep.put(a.get(i))
+        p.edit().putString("scheduled_log", keep.toString()).apply()
+    }
+
+    fun history(context: Context): List<LogEntry> = try {
+        val a = JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("scheduled_log", "[]"))
+        (0 until a.length()).map { a.getJSONObject(it) }.map { LogEntry(it.optLong("at"), it.optString("command"), it.optString("result")) }.reversed()
+    } catch (_: Exception) { emptyList() }
 
     private fun locked(context: Context): Boolean =
         (context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+
+    private fun screenOn(context: Context): Boolean =
+        (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
     @Suppress("DEPRECATION")
     private suspend fun wakeScreen(context: Context) {
@@ -335,23 +435,31 @@ object ScheduledCommands {
         delay(1200)
     }
 
-    private fun notifyWaiting(context: Context, job: Job) {
+    private fun notifyWaiting(context: Context, job: Job, ask: Boolean, failed: Boolean = false) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        manager.createNotificationChannel(android.app.NotificationChannel("assistant_reminders", "Напоминания", android.app.NotificationManager.IMPORTANCE_HIGH))
-        val run = PendingIntent.getActivity(context, job.id, Intent(context, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_RUN_WAITING, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        manager.createNotificationChannel(android.app.NotificationChannel("assistant_scheduled", "Запланированные действия", android.app.NotificationManager.IMPORTANCE_HIGH))
+        val run = PendingIntent.getActivity(context, job.id, Intent(context, ScheduledRunActivity::class.java)
+            .putExtra("id", job.id).putExtra("go", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = android.app.Notification.Builder(context, "assistant_reminders")
+        val show = PendingIntent.getActivity(context, job.id + 100000, Intent(context, ScheduledRunActivity::class.java)
+            .putExtra("id", job.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = when {
+            failed -> "Телефон не дал открыть окно из фона. Нажми — выполню сейчас."
+            ask -> "Выполнить сейчас? Нажми «Выполнить» или «Отмена»."
+            else -> "Телефон заблокирован. Разблокируй — выполню сам."
+        }
+        val b = android.app.Notification.Builder(context, "assistant_scheduled")
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle("Пора: ${job.command}".take(80))
-            .setContentText("Разблокируй телефон — выполню сам")
-            .setStyle(android.app.Notification.BigTextStyle().bigText("«${job.command}». Телефон заблокирован. Как только разблокируешь, выполню сам — или нажми «Выполнить сейчас»."))
-            .setContentIntent(run)
+            .setContentTitle("⏰ ${job.command}".take(80))
+            .setContentText(text)
+            .setStyle(android.app.Notification.BigTextStyle().bigText("«${job.command}». $text"))
+            .setContentIntent(show)
+            .setFullScreenIntent(show, true)
             .addAction(android.app.Notification.Action.Builder(null, "Выполнить сейчас", run).build())
             .setAutoCancel(true)
-            .setCategory(android.app.Notification.CATEGORY_REMINDER)
-            .build()
-        manager.notify(job.id, n)
+            .setCategory(android.app.Notification.CATEGORY_ALARM)
+        manager.notify(job.id, b.build())
     }
 }
 
@@ -406,6 +514,9 @@ object Prefs {
     private fun p(context: Context) = context.getSharedPreferences("assistant_prefs", Context.MODE_PRIVATE)
     fun autoSendScheduled(context: Context) = p(context).getBoolean("auto_send_scheduled", true)
     fun setAutoSendScheduled(context: Context, v: Boolean) = p(context).edit().putBoolean("auto_send_scheduled", v).apply()
+    /** Подтверждать ли запланированное: auto — выполнять сразу, ask — спросить окном в назначенное время. */
+    fun scheduledConfirm(context: Context) = p(context).getString("scheduled_confirm", "auto") ?: "auto"
+    fun setScheduledConfirm(context: Context, v: String) = p(context).edit().putString("scheduled_confirm", v).apply()
     fun autoSendAlways(context: Context) = p(context).getBoolean("auto_send_always", false)
     fun setAutoSendAlways(context: Context, v: Boolean) = p(context).edit().putBoolean("auto_send_always", v).apply()
 }

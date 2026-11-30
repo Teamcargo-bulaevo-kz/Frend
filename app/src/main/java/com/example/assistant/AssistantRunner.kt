@@ -18,6 +18,7 @@ object AssistantRunner {
 
     @Synchronized
     fun cancel() {
+        ScreenAgent.stop()
         activeJob?.cancel()
         activeJob = null
     }

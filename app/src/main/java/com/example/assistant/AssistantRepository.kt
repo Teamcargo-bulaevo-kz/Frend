@@ -114,8 +114,14 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             ScheduledCommands.parse(prompt)?.let { return ScheduledCommands.add(context, it.command, it.at, it.daily) }
         }
 
+        // Управление экраном: сценарии, «на экране …», режим агента
+        ScreenAgent.manage(context, prompt)?.let { return it }
+        ScreenAgent.explicitGoal(prompt)?.let { return ScreenAgent.run(context, it) }
+        val local = LocalCommands.parse(prompt)
+        if (ScreenAgent.shouldHandle(context, prompt, local != null)) return ScreenAgent.run(context, prompt)
+
         // Уровень 1: правила
-        LocalCommands.parse(prompt)?.let { command ->
+        local?.let { command ->
             runLocal(command)?.let { return it }
         }
         // «Живой экран»: вопрос о том, что видно, — сразу со снимком экрана модели со зрением
@@ -613,7 +619,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
             "device_info" -> withContext(Dispatchers.IO) { DeviceActions.report(context, a.optString("section", "all")) }
             "read_screen" -> ScreenAssist.ask(context, currentPrompt)
-            "screen_guide" -> withContext(Dispatchers.Main) { ScreenGuide.start(context, a.optString("goal", ""), a.optBoolean("auto", false)) }
+            // «Сделай за меня» — теперь полноценное управление экраном; «покажи как» — подсказки по шагам
+            "screen_guide" -> if (a.optBoolean("auto", false)) ScreenAgent.run(context, a.optString("goal", ""))
+                else withContext(Dispatchers.Main) { ScreenGuide.start(context, a.optString("goal", ""), false) }
+            "screen_agent" -> ScreenAgent.run(context, a.optString("goal", ""))
             "update_plan" -> "План принят"
             "teach" -> teach(a.optString("phrase"), a.optJSONArray("commands")?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }.orEmpty())
             "learned" -> learnedList()
