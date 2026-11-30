@@ -96,6 +96,7 @@ object AppCatalog {
             o.optString("map").takeIf { it.isNotBlank() }?.let { parts += "экраны: " + it.take(500) }
         }
         GitHubApps.infoFor(context, pkg)?.let { parts += "твоё приложение (GitHub): $it" }
+        FrendConnect.aboutFor(context, pkg)?.let { parts += "о себе: $it" }
         FrendConnect.commandsFor(context, pkg).takeIf { it.isNotEmpty() }?.let { c ->
             parts += "команды Frend Connect (функция app_command): " + c.joinToString("; ") { "${it.command} — ${it.title}" + if (it.args.isNotEmpty()) " (${it.args.joinToString()})" else "" }
         }

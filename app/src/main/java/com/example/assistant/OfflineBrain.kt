@@ -183,6 +183,8 @@ object OfflineBrain {
         ex += IntentModel.parseTsv(asset(context, "brain/features.tsv"))
         try { userIntentsFile(context).takeIf { it.exists() }?.let { ex += IntentModel.parseTsv(it.readText()) } } catch (_: Exception) {}
         skills(context).filter { it.enabled }.forEach { s -> (s.triggers + s.name).forEach { ex += ("skill:" + s.name) to it } }
+        // Команды своих приложений (Frend Connect): их фразы — тоже примеры
+        try { ex += FrendConnect.examples(context) } catch (_: Exception) {}
         // Сценарии экрана: свои фразы и придуманные варианты — неточные формулировки тоже понимаются без интернета
         try {
             ScreenAgent.scripts(context).forEach { sc -> (sc.triggers + sc.name).filter { !it.contains('{') }.forEach { ex += ("scenario:" + sc.name) to it } }

@@ -59,6 +59,9 @@ class AppsModuleTest {
         val c = FrendConnect.parseCapabilities("""[{"command":"add_task","title":"Добавить задачу","args":["text","due"],"phrases":["добавь задачу {text}"]},{"title":"без имени"},{"name":"list"}]""")
         assertEquals(listOf("add_task", "list"), c.map { it.command })
         assertEquals(listOf("text", "due"), c[0].args)
+        val ui = FrendConnect.parseCapabilities("""[{"command":"open","title":"Открыть","ui":true,"phrases":["открой пульт"]},{"command":"channel","args":["number"],"phrases":["включи канал {number}"]}]""")
+        assertTrue(ui[0].ui); assertFalse(ui[1].ui)
+        assertEquals(mapOf("number" to "5"), AgentScript.matchTrigger(ui[1].phrases[0], "Включи канал 5"))
         assertTrue(FrendConnect.parseCapabilities("мусор").isEmpty())
         assertTrue(FrendConnect.parseCapabilities(null).isEmpty())
     }

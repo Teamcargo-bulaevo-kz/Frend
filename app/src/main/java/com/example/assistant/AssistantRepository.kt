@@ -133,6 +133,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
         // Команды новых функций: режим управления, запись, экраны приложения, уточнения
         FeatureCommands.parse(prompt)?.let { return runFeature(it) }
+        // Команда своего приложения (Frend Connect) своей фразой — сразу, без модели и интернета
+        try { FrendConnect.match(context, prompt) } catch (_: Exception) { null }?.let { (t, c, args) ->
+            return FrendConnect.call(context, t.pkg, c.command, args)
+        }
         AppCommands.parse(prompt)?.let { (action, arg) ->
             return when (action) {
                 "github_owner" -> { GitHubApps.setAccount(context, arg, GitHubApps.token(context)); GitHubApps.sync(context) }
@@ -279,6 +283,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return withContext(Dispatchers.IO) { OfflineBrain.skills(context).firstOrNull { it.name == name } }?.let { runSkill(it) }
         }
         if (canonical.startsWith("learned:")) return runLearned(canonical.removePrefix("learned:"))
+        if (canonical.startsWith("connect:")) {
+            val (pkg, cmd) = canonical.removePrefix("connect:").split('|').let { it[0] to it.getOrElse(1) { "open" } }
+            return FrendConnect.call(context, pkg, cmd, JSONObject())
+        }
         if (canonical.startsWith("scenario:")) {
             val name = canonical.removePrefix("scenario:")
             return ScreenAgent.scripts(context).firstOrNull { it.name == name }?.let { ScreenAgent.replay(context, it) }
@@ -318,6 +326,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         canonical.startsWith("skill:") -> "навык " + canonical.removePrefix("skill:")
         canonical.startsWith("learned:") -> canonical.removePrefix("learned:")
         canonical.startsWith("scenario:") -> "сценарий " + canonical.removePrefix("scenario:")
+        canonical.startsWith("connect:") -> canonical.substringAfter('|') + " в приложении"
         else -> IntentModel.fill(canonical, phrase) ?: canonical
     }
 
