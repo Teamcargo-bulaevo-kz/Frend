@@ -18,7 +18,7 @@ object AssistantRunner {
 
     @Synchronized
     fun cancel() {
-        ScreenAgent.stop()
+        // Управление экраном здесь не останавливаем: оно живёт само и останавливается только «стоп» / кнопкой
         activeJob?.cancel()
         activeJob = null
     }

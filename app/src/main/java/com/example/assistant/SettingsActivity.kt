@@ -121,6 +121,12 @@ class SettingsActivity : AppCompatActivity() {
             else micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
         addSwitch("Озвучивать ответы", "Ответы ассистента вслух", Speaker.enabled(this)) { Speaker.setEnabled(this, it) }
+        addSwitch("Постоянный диалог", "Микрофон слушает без перерыва, без слова активации. «Хватит» или кнопка «🎙» — закончить", WakeWordService.stickyDialog(this)) {
+            if (WakeWordService.stickyDialog(this) != it) WakeWordService.toggleSticky(this)
+        }
+        addSwitch("Кнопки у края экрана", "🎙 диалог, ? что на экране, Aあ перевод, 🤖 управление — поверх любых приложений", ScreenOverlay.bubbleEnabled(this)) {
+            ScreenOverlay.setBubble(this, it)
+        }
         addSwitch("Управление экраном", "Сам нажимает, листает, вводит; кнопка «🤖» у края экрана", ScreenAgent.mode(this)) {
             Toast.makeText(this, ScreenAgent.setMode(this, it).take(120), Toast.LENGTH_LONG).show()
         }

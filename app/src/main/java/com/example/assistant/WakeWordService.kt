@@ -38,6 +38,8 @@ class WakeWordService : Service() {
         const val ACTION_CANCEL = "com.example.assistant.wake.CANCEL"
         /** Начать разговор: слушать без слова активации, пока пользователь не замолчит или не скажет «хватит». */
         const val ACTION_DIALOG = "com.example.assistant.wake.DIALOG"
+        const val ACTION_END_DIALOG = "com.example.assistant.wake.END_DIALOG"
+        const val EXTRA_STICKY = "sticky"
         private const val CHANNEL_ID = "assistant_wake_word"
         private const val NOTIFICATION_ID = 2002
         private const val PREFS = "assistant_prefs"
@@ -111,6 +113,32 @@ class WakeWordService : Service() {
             startService(context, Intent(context, WakeWordService::class.java).setAction(ACTION_DIALOG))
         }
 
+        /** Постоянный диалог (кнопка «🎙»): микрофон не выключается по тишине — только кнопкой или «хватит». */
+        fun stickyDialog(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("dialog_sticky", false)
+
+        /** Вкл/выкл постоянного диалога. Возвращает новое состояние. */
+        fun toggleSticky(context: Context): Boolean {
+            val on = !stickyDialog(context)
+            setSticky(context, on)
+            return on
+        }
+
+        fun setSticky(context: Context, on: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("dialog_sticky", on).apply()
+            if (on) {
+                if (!hasMicPermission(context)) return
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_PAUSED, false).apply()
+                startService(context, Intent(context, WakeWordService::class.java).setAction(ACTION_DIALOG).putExtra(EXTRA_STICKY, true))
+            } else if (dialogActive) {
+                startService(context, Intent(context, WakeWordService::class.java).setAction(ACTION_END_DIALOG))
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                // включили диалог — кнопки у края экрана видны, чтобы выключить его откуда угодно
+                if (on && AssistantAccessibilityService.instance != null && !ScreenOverlay.bubbleEnabled(context)) ScreenOverlay.setBubble(context, true)
+                else ScreenOverlay.refreshBubble(context)
+            }
+        }
+
         /** Идёт ли сейчас разговор (для экрана чата). */
         @Volatile var dialogActive = false
             private set
@@ -161,6 +189,8 @@ class WakeWordService : Service() {
     private val dialogTimeout = Runnable { onDialogTimeout() }
     /** Разговор начат явно («давай поговорим», долгое нажатие на микрофон), а не окно после ответа. */
     private var explicitDialog = false
+    /** Постоянный диалог: окно открывается снова, даже если долго молчать. */
+    private var sticky = false
     /** Какое окно слушания открыто: после слова активации, вопрос «да/нет», реплика диалога, перебивание. */
     private var windowKind = WINDOW_WAKE
 
@@ -191,6 +221,7 @@ class WakeWordService : Service() {
             listeningCuePlayed = false
             processingCommand = false
             clearPending()
+            ScreenAgent.stop()
             AssistantRunner.cancel()
             Speaker.stop()
             handler.removeCallbacks(releaseFocusRunnable)
@@ -201,7 +232,12 @@ class WakeWordService : Service() {
         if (intent?.action == ACTION_DIALOG) {
             paused = false
             stopped = false
-            handler.post { beginDialog(greet = true) }
+            sticky = intent.getBooleanExtra(EXTRA_STICKY, false) || stickyDialog(this)
+            handler.post { if (!dialogActive || !sticky) beginDialog(greet = true) else openDialogWindow() }
+        }
+        if (intent?.action == ACTION_END_DIALOG) {
+            sticky = false
+            handler.post { if (dialogActive) endDialog(sayBye = false) }
         }
         paused = paused || getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_PAUSED, false)
         if (!hasMicPermission(this)) {
@@ -584,6 +620,8 @@ class WakeWordService : Service() {
     /** Отменяет текущую команду и озвучку. quiet — без сигнала (сразу будет новая команда). */
     private fun cancelCurrent(quiet: Boolean = false) {
         commandGeneration++
+        // «Пятница, стоп» — останавливает и управление экраном; новая команда поверх — нет
+        if (!quiet) { ScreenAgent.stop(); if (ScreenRecorder.recording) ScreenRecorder.cancel() }
         AssistantRunner.cancel()
         Speaker.stop()
         processingCommand = false
@@ -676,7 +714,7 @@ class WakeWordService : Service() {
         handler.removeCallbacks(dialogTimeout)
         handler.postDelayed(dialogTimeout, window)
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(
-            NOTIFICATION_ID, buildWakeNotification("Диалог: слушаю", "Говори без слова «${phraseTitle(this)}», можно перебивать. «Хватит» — закончить.")
+            NOTIFICATION_ID, buildWakeNotification(if (sticky) "Диалог: слушаю постоянно" else "Диалог: слушаю", "Говори без слова «${phraseTitle(this)}», можно перебивать. «Хватит» или «🎙» — закончить.")
         )
     }
 
@@ -687,11 +725,19 @@ class WakeWordService : Service() {
             handler.postDelayed(dialogTimeout, awaitingUntil - System.currentTimeMillis())
             return
         }
+        // Постоянный диалог: молчание его не заканчивает, микрофон продолжает слушать
+        if (sticky && stickyDialog(this)) { openDialogWindow(); return }
         endDialog(sayBye = false)
     }
 
     private fun endDialog(sayBye: Boolean) {
         handler.removeCallbacks(dialogTimeout)
+        // «Хватит» или кнопка — постоянный диалог тоже заканчивается
+        if (sticky) {
+            sticky = false
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("dialog_sticky", false).apply()
+            handler.post { ScreenOverlay.refreshBubble(this) }
+        }
         val wasActive = dialogActive
         val wasExplicit = explicitDialog
         dialogActive = false
@@ -712,6 +758,8 @@ class WakeWordService : Service() {
 
     /** Пользователь заговорил поверх ответа: замолкаем и слушаем его. */
     private fun onBargeIn(heard: String) {
+        // Пока ассистент сам работает на экране, звук приложения (видео, музыка) — не перебивание
+        if (ScreenAgent.running) { ListenLog.add(this, "звук во время управления экраном, пропускаю", heard); return }
         ListenLog.add(this, "перебил", heard)
         Speaker.stop()
         commandGeneration++ // ответ, который перебили, больше ничего не открывает

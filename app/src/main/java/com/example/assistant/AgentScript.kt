@@ -22,7 +22,9 @@ object AgentScript {
         val sec: Double = 0.0,
         val times: Int = 1,
         val steps: List<Step> = emptyList(),
-        val otherwise: List<Step> = emptyList()
+        val otherwise: List<Step> = emptyList(),
+        /** Другие надписи той же кнопки («Мой джем» → «My Jam», «Мой микс») — пробуются, если основной нет. */
+        val alts: List<String> = emptyList()
     )
 
     /** Ответ модели на один круг: что думает, что сказать, какие шаги сделать и закончено ли. */
@@ -79,7 +81,8 @@ object AgentScript {
             dir.ifBlank { if (action == "scroll") "down" else if (action == "swipe") "up" else "" },
             sec, o.optInt("times", o.optInt("count", 1)).coerceIn(1, MAX_TIMES),
             parseSteps(o.optJSONArray("steps") ?: o.optJSONArray("then") ?: o.optJSONArray("do"), depth + 1),
-            parseSteps(o.optJSONArray("else"), depth + 1)
+            parseSteps(o.optJSONArray("else"), depth + 1),
+            o.optJSONArray("alts")?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotBlank() }.take(6) }.orEmpty()
         ).takeIf { valid(it) }
     }
 
@@ -113,6 +116,7 @@ object AgentScript {
                 if (s.times > 1) put("times", s.times)
                 if (s.steps.isNotEmpty()) put("steps", toJson(s.steps))
                 if (s.otherwise.isNotEmpty()) put("else", toJson(s.otherwise))
+                if (s.alts.isNotEmpty()) put("alts", JSONArray(s.alts))
             })
         }
     }
@@ -173,6 +177,52 @@ object AgentScript {
         if (name.isBlank() || name.startsWith("когда")) return null
         return name to AgentScript.fromDescription(m.groupValues[2])
     }
+
+    // ---------------------------------------------------------------- самообучение: варианты
+
+    /** Похожая задача, придуманная по сценарию: название, задача, фразы и шаги. */
+    data class Similar(val name: String, val goal: String, val phrases: List<String>, val steps: List<Step>)
+
+    /** Что придумала модель: фразы запуска, другие надписи кнопок, похожие задачи. */
+    data class Expansion(val phrases: List<String>, val labels: Map<String, List<String>>, val similar: List<Similar>)
+
+    fun parseExpansion(text: String): Expansion? {
+        val start = text.indexOf('{'); val end = text.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            val o = JSONObject(text.substring(start, end + 1))
+            fun list(a: JSONArray?, max: Int) = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it).trim() }
+                .filter { it.length in 2..80 && !it.contains('{') }.distinct().take(max)
+            val labels = LinkedHashMap<String, List<String>>()
+            o.optJSONObject("labels")?.let { l -> l.keys().forEach { k -> labels[k] = list(l.optJSONArray(k), 4) } }
+            val similar = o.optJSONArray("similar")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val x = a.optJSONObject(i) ?: return@mapNotNull null
+                    val steps = parseSteps(x.optJSONArray("steps"), 0)
+                    val name = x.optString("name").trim()
+                    if (name.isBlank() || steps.isEmpty()) null
+                    else Similar(name.take(60), x.optString("goal", name).take(120), list(x.optJSONArray("phrases"), 10), steps)
+                }.take(3)
+            }.orEmpty()
+            Expansion(list(o.optJSONArray("phrases"), 25), labels, similar)
+        } catch (_: Exception) { null }
+    }
+
+    /** Добавляет к кнопкам сценария их другие надписи (совпадение по смыслу без регистра и знаков). */
+    fun applyAlts(steps: List<Step>, labels: Map<String, List<String>>): List<Step> {
+        if (labels.isEmpty()) return steps
+        val norm = labels.mapKeys { TextMatch.normalize(it.key) }
+        return steps.map { s ->
+            val extra = if (s.action == "tap" || s.action == "long_press" || s.action == "wait_for") norm[TextMatch.normalize(s.text)].orEmpty() else emptyList()
+            s.copy(alts = (s.alts + extra).filter { TextMatch.normalize(it) != TextMatch.normalize(s.text) }.distinct().take(6),
+                steps = applyAlts(s.steps, labels), otherwise = applyAlts(s.otherwise, labels))
+        }
+    }
+
+    /** Надписи кнопок в сценарии — о них спрашиваем модель. */
+    fun labelsOf(steps: List<Step>): List<String> = steps.flatMap { s ->
+        (if (s.action == "tap" || s.action == "long_press") listOf(s.text) else emptyList()) + labelsOf(s.steps) + labelsOf(s.otherwise)
+    }.filter { it.isNotBlank() }.distinct()
 
     // ---------------------------------------------------------------- фразы запуска и параметры
 

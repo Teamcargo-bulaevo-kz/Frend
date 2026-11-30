@@ -240,6 +240,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return withContext(Dispatchers.IO) { OfflineBrain.skills(context).firstOrNull { it.name == name } }?.let { runSkill(it) }
         }
         if (canonical.startsWith("learned:")) return runLearned(canonical.removePrefix("learned:"))
+        if (canonical.startsWith("scenario:")) {
+            val name = canonical.removePrefix("scenario:")
+            return ScreenAgent.scripts(context).firstOrNull { it.name == name }?.let { ScreenAgent.replay(context, it) }
+        }
         val filled = IntentModel.fill(canonical, prompt) ?: return null
         LocalCommands.parse(filled)?.let { return runLocal(it) }
         return runLearned(normalize(filled))
@@ -274,6 +278,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     private fun guessTitle(canonical: String, phrase: String): String = when {
         canonical.startsWith("skill:") -> "навык " + canonical.removePrefix("skill:")
         canonical.startsWith("learned:") -> canonical.removePrefix("learned:")
+        canonical.startsWith("scenario:") -> "сценарий " + canonical.removePrefix("scenario:")
         else -> IntentModel.fill(canonical, phrase) ?: canonical
     }
 

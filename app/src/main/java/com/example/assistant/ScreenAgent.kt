@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -31,7 +32,7 @@ object ScreenAgent {
 
     private const val PREFS = "assistant_prefs"
     private const val KEY_MODE = "agent_mode"
-    private const val MAX_ROUNDS = 15
+    private const val MAX_ROUNDS = 25
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile private var stopRequested = false
@@ -95,7 +96,8 @@ object ScreenAgent {
         return File(root, "Сценарии").apply { mkdirs() }
     }
 
-    data class Saved(val name: String, val goal: String, val steps: List<AgentScript.Step>, val file: File, val triggers: List<String> = emptyList())
+    data class Saved(val name: String, val goal: String, val steps: List<AgentScript.Step>, val file: File, val triggers: List<String> = emptyList(),
+                     val expanded: Boolean = false, val auto: Boolean = false)
 
     /** Встроенные сценарии досеваются при обновлении; удалённые не возвращаются. */
     private fun seed(context: Context) {
@@ -125,18 +127,22 @@ object ScreenAgent {
             try {
                 val o = JSONObject(f.readText())
                 val triggers = o.optJSONArray("triggers")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
-                Saved(o.optString("name", f.nameWithoutExtension), o.optString("goal"), AgentScript.parseSteps(o.optJSONArray("steps"), 0), f, triggers)
+                Saved(o.optString("name", f.nameWithoutExtension), o.optString("goal"), AgentScript.parseSteps(o.optJSONArray("steps"), 0), f, triggers,
+                    o.optBoolean("expanded"), o.optBoolean("auto"))
             } catch (_: Exception) { null }
         }.sortedBy { it.name.lowercase() }.also { cache = it }
     }
 
-    fun saveScript(context: Context, name: String, goal: String, steps: List<AgentScript.Step>, triggers: List<String> = listOf(name)): String {
+    fun saveScript(context: Context, name: String, goal: String, steps: List<AgentScript.Step>, triggers: List<String> = listOf(name),
+                   expanded: Boolean = false, auto: Boolean = false): String {
         if (steps.isEmpty()) return "Пока нечего сохранять: сначала попроси что-нибудь сделать на экране."
         val clean = name.trim().ifBlank { goal.take(30) }
         val f = File(dir(context), Skill.fileName(clean))
         val trig = (triggers + clean).map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
         cache = null
-        f.writeText(JSONObject().put("name", clean).put("goal", goal).put("triggers", JSONArray(trig)).put("steps", AgentScript.toJson(steps)).toString(2))
+        f.writeText(JSONObject().put("name", clean).put("goal", goal).put("triggers", JSONArray(trig)).put("steps", AgentScript.toJson(steps))
+            .put("expanded", expanded).put("auto", auto).toString(2))
+        OfflineBrain.invalidate() // фразы сценариев — тоже примеры для понималки
         return "Сохранил сценарий «$clean» (${steps.size} шагов). Запуск: «$clean» или «запусти сценарий $clean». Файл — Assistant/Сценарии."
     }
 
@@ -168,6 +174,7 @@ object ScreenAgent {
         teachByWords(prompt)?.let { (name, steps) ->
             if (steps.isEmpty()) return "Не понял шаги. Пример: «научись проверять почту: открой хром, открой сайт mail.ru, нажми войти»."
             val saved = saveScript(context, name, name, steps, listOf(name))
+            ScenarioTrainer.expandInBackground(context, name)
             val unknown = steps.count { it.action == "task" }
             return saved + (if (unknown > 0) " $unknown шаг(а) сделаю по смыслу через управление экраном (нужен интернет)." else " Всё понятно — работает без интернета.") +
                 VisualSpec.block(VisualSpec.listJson("Сценарий «$name»", "steps", steps.map { Visual.Item(ScreenRecorder.describe(it)) }))
@@ -182,7 +189,8 @@ object ScreenAgent {
             return saveScript(context, m.groupValues[2], sc.goal, sc.steps, sc.triggers.filter { it != sc.name.lowercase() } + m.groupValues[2])
         }
         Regex("^(сохрани|запомни) (это |как )?(как )?сценарий ?(.*)$").find(t)?.let { m ->
-            return saveScript(context, m.groupValues[4], lastGoal, lastScript)
+            val title = m.groupValues[4].trim().ifBlank { lastGoal.take(30) }
+            return saveScript(context, title, lastGoal, lastScript, listOf(title, lastGoal)).also { if (lastScript.isNotEmpty()) ScenarioTrainer.expandInBackground(context, title) }
         }
         Regex("^(запусти|выполни|включи|сделай) сценарий (.+)$").find(t)?.let { m ->
             val name = m.groupValues[2].trim()
@@ -197,6 +205,12 @@ object ScreenAgent {
             val items = all.map { Visual.Item(it.name, it.goal.take(80), "🤖") }
             return "Сценариев: ${all.size}. «Запусти сценарий …»." + VisualSpec.block(VisualSpec.listJson("Сценарии экрана", "list", items))
         }
+        Regex("^(придумай варианты|научи себя вариантам|расширь|дообучи)( для| к)? (сценари\\p{L}* )?(.+)$").find(t)?.let { m ->
+            val name = m.groupValues[4].trim()
+            val sc = scripts(context).firstOrNull { TextMatch.normalize(it.name) == name } ?: scripts(context).firstOrNull { TextMatch.normalize(it.name).contains(name) }
+                ?: return null
+            return ScenarioTrainer.expand(context, sc)
+        }
         Regex("^удали сценарий (.+)$").find(t)?.let { m ->
             return if (deleteScript(context, m.groupValues[1].trim())) "Удалил сценарий «${m.groupValues[1].trim()}»." else "Нет такого сценария."
         }
@@ -208,7 +222,7 @@ object ScreenAgent {
     fun teachByWords(prompt: String) = AgentScript.teach(prompt)
 
     /** Запуск сохранённого сценария без модели. */
-    suspend fun replay(context: Context, s: Saved, values: Map<String, String> = emptyMap()): String {
+    private suspend fun replayInner(context: Context, s: Saved, values: Map<String, String>): String {
         val service = AssistantAccessibilityService.instance ?: return needService()
         stopRequested = false
         running = true
@@ -217,6 +231,20 @@ object ScreenAgent {
             bar("▶ Сценарий «${s.name}»")
             val r = Exec(context, service, s.goal, emptyList())
             r.run(AgentScript.fill(s.steps, values))
+            // Шаг не вышел (кнопку переименовали, экран другой) — доделываем сами и запоминаем новый путь
+            if (r.failure != null && !stopRequested && BuildConfig.GROQ_API_KEY.isNotBlank()) {
+                bar("🛠 Шаг изменился — доделываю сам")
+                val goal2 = "${s.goal}. Уже сделано: ${r.log.takeLast(8).joinToString("; ").ifBlank { "ничего" }}. Не получилось: ${r.failure}. " +
+                    "Продолжи с текущего экрана и доведи задачу до конца."
+                lastScript = emptyList()
+                val res = runInner(context, goal2, useSaved = false)
+                val bad = listOf("Не ", "Остановил", "Экран не меняется", "Сделал ", "Здесь нужно", "Нужна").any { res.startsWith(it) }
+                if (!bad && lastScript.isNotEmpty() && values.isEmpty()) {
+                    saveScript(context, s.name, s.goal, r.recorded + lastScript, s.triggers, s.expanded, s.auto)
+                    return "Сценарий «${s.name}»: «${r.failure}» — доделал сам и обновил сценарий, в следующий раз пойдёт по-новому. $res"
+                }
+                return if (!bad) res else "Сценарий «${s.name}» споткнулся (${r.failure}), доделать не вышло: $res"
+            }
             return when {
                 stopRequested -> "Остановил сценарий «${s.name}»."
                 r.failure != null -> "Сценарий «${s.name}» споткнулся: ${r.failure}. Скажи «на экране ${s.goal}» — сделаю с нуля."
@@ -251,14 +279,55 @@ object ScreenAgent {
             "8) Делай только то, что просили, без лишних нажатий. Если экран не меняется от твоих действий — попробуй другой способ или ask."
 
     /** Выполняет задачу. Возвращает итог для чата и голоса. */
-    suspend fun run(context: Context, goal: String, useSaved: Boolean = true): String {
+    /**
+     * Выполняет задачу. Работа идёт отдельно от того, кто попросил: свернули чат, микрофон ушёл на паузу,
+     * пришла другая команда — управление экраном продолжается, итог попадёт в чат и прозвучит. Останавливает его
+     * только «стоп» (голосом, на полоске сверху или кнопкой «🤖»).
+     */
+    suspend fun run(context: Context, goal: String, useSaved: Boolean = true): String =
+        detached(context, goal) { runInner(context, goal, useSaved) }
+
+    suspend fun replay(context: Context, s: Saved, values: Map<String, String> = emptyMap()): String =
+        detached(context, s.name) { replayInner(context, s, values) }
+
+    @Volatile private var depth = 0
+
+    private suspend fun detached(context: Context, title: String, block: suspend () -> String): String {
+        val app = context.applicationContext
+        // Вложенная подзадача уже внутри работающего задания — без новой обёртки
+        if (depth > 0) return block()
+        val job = scope.async {
+            depth++
+            val lock = try {
+                (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "assistant:agent").apply { acquire(40 * 60_000L) }
+            } catch (_: Exception) { null }
+            // Постоянное уведомление ассистента держит процесс живым, пока он работает в чужом приложении
+            try { AssistantService.start(app) } catch (_: Exception) {}
+            try { block() } finally { depth--; try { if (lock?.isHeld == true) lock.release() } catch (_: Exception) {} }
+        }
+        return try {
+            job.await()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Тот, кто ждал ответа, ушёл (чат закрыт, пришла другая команда) — доделываем и сообщаем сами
+            if (job.isActive) scope.launch {
+                val answer = try { job.await() } catch (_: Exception) { return@launch }
+                ChatHistory.append(app, "assistant", "🤖 $title: $answer"); ChatHistory.onChanged?.invoke()
+                ScreenOverlay.showCard("Готово", VisualSpec.plain(answer).take(300), 10_000L)
+                Speaker.speak(app, answer)
+            }
+            throw e
+        }
+    }
+
+    private suspend fun runInner(context: Context, goal: String, useSaved: Boolean): String {
         val service = AssistantAccessibilityService.instance ?: return needService()
         if (goal.isBlank()) return "Скажи, что сделать на экране."
         if (BuildConfig.GROQ_API_KEY.isBlank()) return "Для управления экраном нужен интернет-ассистент (ключ Groq)."
         val app = context.applicationContext
         Privacy.setScreenAllowed(app, true)
         // Сохранённый сценарий с таким же заданием — запускаем без модели
-        if (useSaved) scripts(app).firstOrNull { TextMatch.normalize(it.goal) == TextMatch.normalize(goal) }?.let { return replay(app, it) }
+        if (useSaved) scripts(app).firstOrNull { TextMatch.normalize(it.goal) == TextMatch.normalize(goal) }?.let { return replayInner(app, it, emptyMap()) }
         stopRequested = false
         running = true
         val client = GroqClient(BuildConfig.GROQ_API_KEY, app)
@@ -267,6 +336,8 @@ object ScreenAgent {
         val notes = ArrayList<String>()
         var lastSignature = ""
         var sameScreen = 0
+        var lastChanged = false
+        var misses = 0
         var summary = ""
         try {
             leaveChat(service)
@@ -279,15 +350,24 @@ object ScreenAgent {
                 val appLabel = withContext(Dispatchers.Main) { service.currentAppLabel() }
                 val screenText = withContext(Dispatchers.Main) { service.readScreen(1400) }.orEmpty()
                 val signature = appLabel + "|" + nodes.take(12).joinToString(",") { it.label }
-                if (signature == lastSignature) sameScreen++ else sameScreen = 0
+                // «Застрял» — только если действия, меняющие экран, несколько раз подряд ничего не изменили
+                if (signature == lastSignature && lastChanged) sameScreen++ else if (signature != lastSignature) sameScreen = 0
                 lastSignature = signature
-                if (sameScreen >= 3) return "Экран не меняется — остановился. ${summary.ifBlank { "Попробуй сказать по-другому." }}"
+                if (sameScreen >= 4) return "Экран не меняется — остановился. ${summary.ifBlank { "Попробуй сказать по-другому." }}"
                 val reply = ask(client, service, goal, appLabel, history, notes, nodes, screenText, sameScreen > 0)
-                    ?: ask(client, service, goal, appLabel, history, notes, nodes, screenText, sameScreen > 0)
-                    ?: return "Не понял экран — остановился." + if (history.isNotEmpty()) " Сделано: ${history.takeLast(3).joinToString("; ")}." else ""
+                if (reply == null) {
+                    // Модель не ответила (лимит, связь): ждём и пробуем снова, а не бросаем задание
+                    misses++
+                    if (misses >= 4) return "Не получилось понять экран — нет ответа модели. Сделано: ${history.takeLast(4).joinToString("; ").ifBlank { "ничего" }}."
+                    bar("⏳ Жду модель… (${misses})")
+                    delay(4_000L * misses)
+                    continue
+                }
+                misses = 0
                 if (reply.say.isNotBlank()) { bar("🤖 ${reply.say}"); summary = reply.say }
                 val exec = Exec(app, service, goal, nodes)
                 exec.run(reply.steps)
+                lastChanged = reply.steps.any { it.action in AgentScript.changesScreen }
                 recorded += exec.recorded
                 history += exec.log
                 if (exec.readText.isNotBlank()) notes += exec.readText.take(1500)
@@ -353,7 +433,11 @@ object ScreenAgent {
                 (client.sendConversation(messages, null, effort = "low", maxTokens = 900) as? GroqResult.FinalText)?.text.orEmpty()
             }
             AgentScript.parseReply(text)
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: GroqApiException) {
+            // Лимит запросов в минуту: подождать, сколько просит сервер
+            if (e.code == 429) delay(8_000L)
+            null
+        } catch (_: Exception) { null }
     }
 
     // ---------------------------------------------------------------- исполнитель
@@ -394,12 +478,27 @@ object ScreenAgent {
                     val label = n?.label ?: st.text
                     if (label.isBlank()) { failure = "нет элемента №${st.target}"; return false }
                     if (AgentScript.risky(label, goal)) { risky = label; return false }
-                    val ok = if (n != null) main { if (st.action == "tap") s.press(n) else s.longPressNode(n) }
-                    else if (st.action == "tap") withContext(Dispatchers.Main) { s.clickText(st.text).startsWith("Нажал") }
-                    else false
+                    var ok = false
+                    var used = label
+                    val candidates = (listOf(st.text) + st.alts).filter { it.isNotBlank() }
+                    if (n != null) ok = main { if (st.action == "tap") s.press(n) else s.longPressNode(n) }
+                    else {
+                        // Кнопка может появиться не сразу (экран грузится) и называться по-другому — пробуем все надписи
+                        loop@ for (attempt in 0 until 5) {
+                            for (c in candidates) {
+                                ok = withContext(Dispatchers.Main) {
+                                    if (st.action == "tap") s.clickText(c).startsWith("Нажал")
+                                    else s.interactiveNodes(80).firstOrNull { TextMatch.normalize(it.label).contains(TextMatch.normalize(c)) }?.let { s.longPressNode(it) } ?: false
+                                }
+                                if (ok) { used = c; break@loop }
+                            }
+                            if (stopRequested) break
+                            delay(700)
+                        }
+                    }
                     if (!ok) { failure = "не нашёл «$label»"; return false }
-                    log += (if (st.action == "tap") "нажал «" else "долго нажал «") + label.take(40) + "»"
-                    if (record) recorded += st.copy(target = 0, text = label)
+                    log += (if (st.action == "tap") "нажал «" else "долго нажал «") + used.take(40) + "»"
+                    if (record) recorded += st.copy(target = 0, text = used, alts = if (n == null) candidates.filter { it != used } else emptyList())
                 }
                 "type" -> {
                     val r = withContext(Dispatchers.Main) { s.typeText(st.text) }

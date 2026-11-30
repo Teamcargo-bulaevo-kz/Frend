@@ -54,8 +54,10 @@ object ScreenRecorder {
         if (steps.isEmpty()) return "Ничего не записал: я не увидел действий. Попробуй ещё раз — нажимай по кнопкам, а не жестами."
         val title = newName?.trim()?.takeIf { it.isNotBlank() } ?: name.ifBlank { demo.firstApp.ifBlank { "Сценарий" } + " " + java.text.SimpleDateFormat("HH:mm", java.util.Locale("ru")).format(startedAt) }
         val saved = ScreenAgent.saveScript(context, title, title, steps, listOf(title))
+        // Сам себя учит: придумает другие фразы, надписи кнопок и похожие задачи (если есть интернет)
+        ScenarioTrainer.expandInBackground(context, title)
         val list = steps.take(12).map { Visual.Item(describe(it)) }
-        return saved + " Скажи «$title» — и я повторю." + VisualSpec.block(VisualSpec.listJson("Сценарий «$title»", "steps", list))
+        return saved + " Скажи «$title» — и я повторю. Сейчас придумаю другие способы это попросить." + VisualSpec.block(VisualSpec.listJson("Сценарий «$title»", "steps", list))
     }
 
     fun cancel() {

@@ -165,7 +165,7 @@ class PromptSkillsActivity : KitActivity() {
         if (list.isEmpty()) { empty("Сценариев пока нет."); return }
         list.forEach { sc ->
             val c = card()
-            c.addView(label(sc.name, 15.5f, bold = true))
+            c.addView(label(sc.name + (if (sc.auto) "  · придумано" else "") + (if (sc.expanded) "  ✨" else ""), 15.5f, bold = true))
             c.addView(label("Фразы: ${(sc.triggers.ifEmpty { listOf(sc.name) }).joinToString(", ")}", 12.5f, dim = true))
             c.addView(label(sc.steps.take(8).joinToString(" → ") { ScreenRecorder.describe(it) }, 12.5f, dim = true))
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -173,6 +173,14 @@ class PromptSkillsActivity : KitActivity() {
                 text = t; isAllCaps = false; textSize = 13.5f; setOnClickListener { a() }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
             small("Запустить") { run("запусти сценарий ${sc.name}") }
+            small("✨ Варианты") {
+                toast("Придумываю варианты…")
+                ui.launch {
+                    val msg = ScenarioTrainer.expand(this@PromptSkillsActivity, sc)
+                    androidx.appcompat.app.AlertDialog.Builder(this@PromptSkillsActivity).setMessage(msg).setPositiveButton("OK", null).show()
+                    rebuild()
+                }
+            }
             small("Шаги") { showText(sc.name, AgentScript.toJson(sc.steps).toString(2)) }
             small("Удалить") { confirm("Удалить сценарий «${sc.name}»?") { ScreenAgent.deleteScript(this, sc.name); rebuild() } }
             c.addView(actions)

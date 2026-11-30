@@ -195,6 +195,13 @@ object ScreenOverlay {
         val translate = button("Aあ") { ScreenAssist.translateFromBubble(s) }
         // Третья: управление экраном — сказать задачу голосом («листай ленту», «ответь Максиму „хорошо“»)
         val agent = button("🤖") { ScreenAgent.askByVoice(s) }
+        // Диалог: микрофон слушает постоянно, пока снова не нажмёшь или не скажешь «хватит»
+        val dialog = button("🎙") {
+            val on = WakeWordService.toggleSticky(s)
+            showCard("Диалог", if (on) "Слушаю постоянно — говори без слова активации. Ещё раз «🎙» или «хватит» — закончить." else "Диалог закончен.", 4_000L)
+        }
+        if (WakeWordService.stickyDialog(s)) dialog.background = rounded(Color.argb(240, 46, 196, 120), dp(s, 19).toFloat())
+        column.addView(dialog)
         column.addView(ask)
         column.addView(translate)
         if (ScreenAgent.mode(s)) column.addView(agent)
@@ -223,6 +230,7 @@ object ScreenOverlay {
         ask.setOnTouchListener(drag)
         translate.setOnTouchListener(drag)
         agent.setOnTouchListener(drag)
+        dialog.setOnTouchListener(drag)
         try { wm(s).addView(column, p); bubble = column } catch (_: Exception) {}
     }
 
@@ -255,7 +263,10 @@ object ScreenOverlay {
         val p = params((dm.widthPixels * 0.86).toInt(), WindowManager.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(s, 30)
+            // Пока ассистент работает на экране или идёт запись, экран не гаснет и не блокируется
+            flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         }
+        row.keepScreenOn = true
         try { wm(s).addView(row, p); agentBar = row; agentText = t } catch (_: Exception) {}
     }
 

@@ -451,8 +451,21 @@ class MainActivity : AppCompatActivity() {
             if (on && AssistantAccessibilityService.instance != null) moveTaskToBack(true)
         }
         bar.addView(agentChip)
+        var dialogChip: TextView? = null
+        dialogChip = chip(dialogLabel()) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO); return@chip
+            }
+            val on = WakeWordService.toggleSticky(this)
+            Speaker.stop()
+            dialogChip?.text = if (on) "🎙  Диалог: вкл" else "🎙  Диалог"
+            Toast.makeText(this, if (on) "Слушаю постоянно — говори. «Хватит» или кнопка — закончить" else "Диалог закончен", Toast.LENGTH_SHORT).show()
+        }
+        bar.addView(dialogChip, 0)
         bar.addView(chip("⏰  Запланировано") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) })
     }
+
+    private fun dialogLabel() = if (WakeWordService.stickyDialog(this)) "🎙  Диалог: вкл" else "🎙  Диалог"
 
     private fun agentLabel() = if (ScreenAgent.mode(this)) "🤖  Управление: вкл" else "🤖  Управление экраном"
 

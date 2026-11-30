@@ -183,6 +183,10 @@ object OfflineBrain {
         ex += IntentModel.parseTsv(asset(context, "brain/features.tsv"))
         try { userIntentsFile(context).takeIf { it.exists() }?.let { ex += IntentModel.parseTsv(it.readText()) } } catch (_: Exception) {}
         skills(context).filter { it.enabled }.forEach { s -> (s.triggers + s.name).forEach { ex += ("skill:" + s.name) to it } }
+        // Сценарии экрана: свои фразы и придуманные варианты — неточные формулировки тоже понимаются без интернета
+        try {
+            ScreenAgent.scripts(context).forEach { sc -> (sc.triggers + sc.name).filter { !it.contains('{') }.forEach { ex += ("scenario:" + sc.name) to it } }
+        } catch (_: Exception) {}
         ex += learnedExamples
         return IntentModel(ex).also { model = it }
     }
@@ -249,11 +253,13 @@ object OfflineBrain {
                 }
             }
         }
+        // Новые сценарии экрана тоже учатся вариантам
+        val scen = try { ScenarioTrainer.expandAll(context) } catch (_: Exception) { 0 }
         if (added == 0) return "Не получилось обучить понималку: нет связи с моделью. Попробую позже."
         userIntentsFile(context).writeText("# Придумано Groq для понималки. Можно править.\n" + IntentModel.toTsv(existing))
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_TRAINED, System.currentTimeMillis()).apply()
         invalidate()
-        return "Понималка обучена: +$added новых вариантов. ${stats(context)}"
+        return "Понималка обучена: +$added новых вариантов${if (scen > 0) ", сценариев с новыми вариантами: $scen" else ""}. ${stats(context)}"
     }
 
     /** Пора ли тихо дообучиться (раз в 5 дней, при наличии ключа модели). */
