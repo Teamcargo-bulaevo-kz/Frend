@@ -248,7 +248,7 @@ object AgentScript {
         var text = s.text
         values.forEach { (k, v) ->
             // в адрес сайта слова вставляются закодированными: «котики смешные» → котики+смешные
-            val value = if (s.action == "open_url" && text.startsWith("http")) java.net.URLEncoder.encode(v, "UTF-8") else v
+            val value = if (s.action == "open_url" && !text.startsWith("{")) java.net.URLEncoder.encode(v, "UTF-8") else v
             text = text.replace("{$k}", value)
         }
         // «листай ленту 10 раз» — число повторов из фразы

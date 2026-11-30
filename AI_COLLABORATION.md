@@ -409,3 +409,12 @@ This file is the persistent handoff point for every work session on this reposit
 - Самообучение: `Step.alts`, `AgentScript.parseExpansion/applyAlts/labelsOf`, `ScenarioTrainer` (фразы, надписи, похожие задачи; после записи/обучения, в `OfflineBrain.train`, кнопка «✨ Варианты»), фразы сценариев → примеры понималки `scenario:`; самопочинка при повторе (доделывает агентом и пересохраняет сценарий, если без мест {x}).
 - Диалог: `WakeWordService.toggleSticky/setSticky` (окно переоткрывается по тишине, конец — «хватит»/кнопка, ACTION_END_DIALOG), кнопка «🎙» у края экрана и в чате, переключатели в «Главном».
 Тесты: `SelfLearnTest`. Проверено: CI 46377767971 зелёный. На телефоне НЕ проверялось.
+
+## 2026-11-30 — Claude: модуль приложений — знания, самообучение, GitHub, Frend Connect (1.53)
+Владелец: «модуль, который объединяет приложения: мои с GitHub — быть в курсе их функций; и почти все приложения телефона (кроме банковских и важных) — WhatsApp, Telegram — интегрироваться, сам себя пару раз обучил, потом спокойно выполнял команды, а не я его настраивал».
+- `AppCatalog`: установленные, защищённые (`sensitive` — банки, платёжки, кошельки, крипта, пароли, 2FA, госуслуги; ручные allow/block), встроенные знания `assets/brain/apps.json` (11 приложений, 16 сценариев, сеются, если установлено), изученное (Assistant/Приложения/<pkg>.json), `describe`/`hintFor` — подсказки модели и агенту. Защита: агент выходит из защищённого приложения, open_app их не открывает, запись в них не идёт. QUERY_ALL_PACKAGES (личное использование).
+- `AppLearner`: обход вкладок/разделов (`navigable` — без звонков, отправки, удаления, оплат), карта экранов, Groq → about, functions, сценарии (auto, с самопочинкой), факт в базу; `learnAll` (до 8, по частоте использования); работает через `ScreenAgent.work` (не обрывается, «■ Стоп»).
+- `GitHubApps`: репозитории (user/org, токен — приватные), README, applicationId (build.gradle[.kts]), сводки Groq, факты в базу, связь с установленными.
+- `FrendConnect`: протокол `com.frend.action.COMMAND` + meta-data `com.frend.capabilities`, поиск приёмников/экранов, `call` (ordered broadcast, ответ resultData), подсказка модели; функции модели `apps`, `app_command`; `PhoneActions.openLink` (geo:, tg:, spotify:, mailto: — без опасных схем).
+- Команды: `AppCommands` («изучи приложение …», «что умеет …», «мой гитхаб …», «защити/разреши приложение …»), каноны в features.tsv/FeatureCommands. Экран `AppsActivity`, плитка меню, раздел настроек.
+Тесты: `AppsModuleTest`. На телефоне НЕ проверялось.

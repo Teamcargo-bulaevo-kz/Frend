@@ -87,6 +87,8 @@ object ScreenRecorder {
     fun onEvent(service: AssistantAccessibilityService, e: AccessibilityEvent) {
         val pkg = e.packageName?.toString().orEmpty()
         if (pkg.isEmpty() || pkg == service.packageName) return
+        // В банках, кошельках и менеджерах паролей ничего не записываем
+        if (AppCatalog.isSensitive(service, pkg)) return
         val kind = when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> DemoRecorder.Kind.CLICK
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> DemoRecorder.Kind.LONG_CLICK

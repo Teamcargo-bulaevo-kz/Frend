@@ -55,6 +55,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Личный ассистент: видеть все приложения телефона, чтобы знать и открывать их -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
 
     <!-- Какие приложения ассистент может видеть и открывать (Android 11+) -->
@@ -75,6 +77,10 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- Frend Connect: свои приложения с командами для ассистента -->
+        <intent>
+            <action android:name="com.frend.action.COMMAND" />
+        </intent>
     </queries>
 
     <application
@@ -92,6 +98,7 @@
             android:turnScreenOn="true"
             android:taskAffinity="com.example.assistant.scheduled"
             android:label="Запланированное" />
+        <activity android:name=".AppsActivity" android:exported="false" android:label="Приложения" />
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />
         <activity android:name=".NotesActivity" android:exported="false" android:label="Заметки и память" />
         <activity android:name=".ExplorerActivity" android:exported="false" android:label="Проводник" />

@@ -457,6 +457,19 @@ object Tools {
             ))
             put(tool("list_reminders", "Показывает запланированные напоминания."))
             put(tool(
+                "apps",
+                "Приложения телефона: list — какие есть и что о них знаю; info — что умеет приложение app; learn — изучить приложение app (сам пройдёт по экранам и сделает сценарии); " +
+                    "learn_all — изучить самые нужные; github_sync — изучить мои приложения с GitHub. Банковские и платёжные не трогаю.",
+                listOf("action" to choice("Что сделать", listOf("list", "info", "learn", "learn_all", "github_sync")), "app" to text("Название приложения")),
+                listOf("action")
+            ))
+            put(tool(
+                "app_command",
+                "Выполняет команду в моём приложении через Frend Connect (список команд — в подсказке «Команды твоих приложений»).",
+                listOf("app" to text("Название или пакет приложения"), "command" to text("Команда"), "args" to text("Аргументы JSON-объектом, например {\"text\":\"купить хлеб\"}")),
+                listOf("app", "command")
+            ))
+            put(tool(
                 "screen_agent",
                 "Сам управляет телефоном на экране: открывает приложения, нажимает кнопки, вводит текст, листает, читает и отправляет. " +
                     "Для задач в приложениях: «листай ленту в тиктоке», «прочитай последнее сообщение в WhatsApp и ответь „хорошо“», «найди в ютубе …». goal — задача полностью своими словами.",
@@ -531,7 +544,8 @@ object Tools {
         "device" to listOf("device_info", "read_screen", "notifications", "grant_permissions"),
         "screen" to listOf("screen_control", "screen_translate", "live_screen", "read_screen", "close_app", "screen_guide", "screen_agent"),
         "filesort" to listOf("files"),
-        "brain" to listOf("kb", "skills")
+        "brain" to listOf("kb", "skills"),
+        "apps" to listOf("apps", "app_command", "screen_agent")
     )
 
     /** Признаки (начала слов) в тексте, по которым понятно, какие функции могут понадобиться. */
@@ -543,6 +557,7 @@ object Tools {
             "листа", "пролист", "тикток", "ютуб", "инстаграм", "лайк", "подпиш", "ответь", "прочитай", "сценари"
         ),
         "brain" to listOf("базе", "база", "базу", "справочник", "навык", "факт", "шпаргалк"),
+        "apps" to listOf("приложени", "изучи", "гитхаб", "github", "умеет", "функци", "интеграц", "трекер"),
         "filesort" to listOf("разлож", "отсортир", "сортир", "порядок", "дубликат", "одинаков", "больш", "занимает", "место", "загрузк", "файл", "верни"),
         "alarm" to listOf("будильник", "разбуд", "заведи"),
         "music" to listOf(

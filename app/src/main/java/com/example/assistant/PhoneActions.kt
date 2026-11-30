@@ -271,6 +271,14 @@ object PhoneActions {
 
     // ---------------------------------------------------------------- браузер
 
+    /** Ссылка в приложение: карты (geo:), Telegram (tg:), Spotify, почта, звонилка… Опасные схемы не открываются. */
+    fun openLink(context: Context, link: String): String {
+        val uri = Uri.parse(link.trim())
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme in setOf("intent", "file", "content", "javascript", "data", "android-app")) return "Такие ссылки не открываю"
+        return if (launch(context, Intent(Intent.ACTION_VIEW, uri))) "Открываю $link" else "Не нашёл приложение для «$link»"
+    }
+
     fun openBrowser(context: Context, url: String?, query: String?): String {
         val target = url?.trim().orEmpty()
         if (target.isNotEmpty()) {

@@ -188,6 +188,12 @@ class SettingsActivity : AppCompatActivity() {
         }
         addSwitch("Инструкция «Доска и чертёж» для модели", "Выключи, если не нужны рисунки по шагам.", PromptStore.builtInEnabled(this, PromptStore.BOARD)) { PromptStore.setBuiltIn(this, PromptStore.BOARD, it) }
 
+        section("Приложения и интеграции", "Ассистент знает приложения телефона и сам учится ими пользоваться; твои приложения с GitHub и Frend Connect. Банки, кошельки, пароли и госуслуги защищены — их он не трогает.")
+        addAction("Приложения", "Список, что знает, изучить, защитить") { startActivity(Intent(this, AppsActivity::class.java)) }
+        addAction("Изучить самые нужные приложения", "Сам пройдёт по экранам и сделает сценарии (до 8 за раз)") {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_RUN, "изучи все приложения"))
+        }
+
         section("Звуковые сигналы", "Высокий «пик» — слушаю, говори. Двойной — команда принята. Тихий щелчок — думаю дольше обычного. Низкий мягкий — перестал слушать. Низкий двойной — не получилось.")
         addAction("Прослушать сигналы", "По очереди: слушаю → принял → думаю → перестал слушать → ошибка") {
             val kinds = listOf(Cues.Kind.LISTEN, Cues.Kind.ACCEPT, Cues.Kind.THINKING, Cues.Kind.CLOSE, Cues.Kind.ERROR)

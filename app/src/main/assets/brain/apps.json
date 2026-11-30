@@ -1,0 +1,557 @@
+[
+ {
+  "name": "WhatsApp",
+  "packages": [
+   "com.whatsapp",
+   "com.whatsapp.w4b"
+  ],
+  "about": "Мессенджер: чаты, голосовые, звонки, статусы, группы.",
+  "functions": [
+   "написать контакту",
+   "открыть чат",
+   "прочитать последнее сообщение",
+   "ответить",
+   "аудио- и видеозвонок",
+   "отправить фото"
+  ],
+  "screens": [
+   "Чаты",
+   "Обновления",
+   "Сообщества",
+   "Звонки"
+  ],
+  "scenarios": [
+   {
+    "name": "WhatsApp: открыть чат",
+    "triggers": [
+     "открой чат {x} в ватсап",
+     "открой в ватсап чат {x}",
+     "зайди в ватсап к {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_app",
+      "text": "WhatsApp"
+     },
+     {
+      "action": "wait",
+      "sec": 2
+     },
+     {
+      "action": "tap",
+      "text": "Поиск",
+      "alts": [
+       "Search",
+       "Спросить Meta AI или искать"
+      ]
+     },
+     {
+      "action": "type",
+      "text": "{x}"
+     },
+     {
+      "action": "wait",
+      "sec": 1.5
+     },
+     {
+      "action": "task",
+      "text": "открой чат {x} из результатов поиска (имя может быть в другом падеже)"
+     }
+    ]
+   },
+   {
+    "name": "WhatsApp: позвонить",
+    "triggers": [
+     "позвони в ватсап {x}",
+     "набери в ватсап {x}",
+     "ватсап звонок {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_app",
+      "text": "WhatsApp"
+     },
+     {
+      "action": "wait",
+      "sec": 2
+     },
+     {
+      "action": "tap",
+      "text": "Поиск",
+      "alts": [
+       "Search"
+      ]
+     },
+     {
+      "action": "type",
+      "text": "{x}"
+     },
+     {
+      "action": "wait",
+      "sec": 1.5
+     },
+     {
+      "action": "task",
+      "text": "открой чат {x} из результатов поиска"
+     },
+     {
+      "action": "tap",
+      "text": "Аудиозвонок",
+      "alts": [
+       "Звонок",
+       "Voice call",
+       "Audio call"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Telegram",
+  "packages": [
+   "org.telegram.messenger",
+   "org.telegram.messenger.web",
+   "org.thunderdog.challegram",
+   "org.telegram.plus"
+  ],
+  "about": "Мессенджер: чаты, каналы, группы, боты, голосовые, звонки.",
+  "functions": [
+   "открыть чат",
+   "написать",
+   "прочитать последние сообщения",
+   "найти канал",
+   "открыть канал или бота по имени"
+  ],
+  "screens": [
+   "Чаты",
+   "Контакты",
+   "Настройки"
+  ],
+  "scenarios": [
+   {
+    "name": "Telegram: открыть канал",
+    "triggers": [
+     "открой в телеграме {x}",
+     "открой телеграм канал {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "tg://resolve?domain={x}"
+     }
+    ]
+   },
+   {
+    "name": "Telegram: написать",
+    "triggers": [
+     "напиши в телеграм {x} {y}",
+     "напиши {x} в телеграм {y}",
+     "отправь в телеграм {x} {y}"
+    ],
+    "steps": [
+     {
+      "action": "open_app",
+      "text": "Telegram"
+     },
+     {
+      "action": "wait",
+      "sec": 2
+     },
+     {
+      "action": "tap",
+      "text": "Поиск",
+      "alts": [
+       "Search"
+      ]
+     },
+     {
+      "action": "type",
+      "text": "{x}"
+     },
+     {
+      "action": "wait",
+      "sec": 1.5
+     },
+     {
+      "action": "task",
+      "text": "открой чат {x} из результатов поиска (имя может быть в другом падеже)"
+     },
+     {
+      "action": "type",
+      "text": "{y}"
+     },
+     {
+      "action": "send"
+     }
+    ]
+   },
+   {
+    "name": "Telegram: прочитать",
+    "triggers": [
+     "что нового в телеграме",
+     "прочитай телеграм",
+     "прочитай последние сообщения в телеграме"
+    ],
+    "steps": [
+     {
+      "action": "open_app",
+      "text": "Telegram"
+     },
+     {
+      "action": "wait",
+      "sec": 2
+     },
+     {
+      "action": "read"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "YouTube",
+  "packages": [
+   "com.google.android.youtube",
+   "app.revanced.android.youtube"
+  ],
+  "about": "Видео: поиск, подписки, шортсы, плейлисты.",
+  "functions": [
+   "найти видео",
+   "открыть подписки",
+   "смотреть шортсы"
+  ],
+  "screens": [
+   "Главная",
+   "Shorts",
+   "Подписки",
+   "Вы"
+  ],
+  "scenarios": [
+   {
+    "name": "YouTube: шортсы",
+    "triggers": [
+     "листай шортсы",
+     "включи шортсы",
+     "смотри шортсы"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "https://www.youtube.com/shorts"
+     },
+     {
+      "action": "wait",
+      "sec": 4
+     },
+     {
+      "action": "repeat",
+      "times": 25,
+      "steps": [
+       {
+        "action": "wait",
+        "sec": 7
+       },
+       {
+        "action": "swipe",
+        "dir": "up"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "YouTube Music",
+  "packages": [
+   "com.google.android.apps.youtube.music"
+  ],
+  "about": "Музыка: поиск, миксы («Мой джем», «Супермикс»), плейлисты, радио.",
+  "functions": [
+   "включить песню или исполнителя",
+   "включить свой микс",
+   "открыть библиотеку"
+  ],
+  "screens": [
+   "Главная",
+   "Навигатор",
+   "Библиотека"
+  ],
+  "scenarios": [
+   {
+    "name": "YouTube Music: включить",
+    "triggers": [
+     "включи в ютуб музыке {x}",
+     "поставь в ютуб музыке {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "https://music.youtube.com/search?q={x}"
+     },
+     {
+      "action": "wait",
+      "sec": 3
+     },
+     {
+      "action": "task",
+      "text": "включи первый подходящий результат поиска «{x}»"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "TikTok",
+  "packages": [
+   "com.zhiliaoapp.musically",
+   "com.ss.android.ugc.trill"
+  ],
+  "about": "Короткие видео: лента «Для вас», поиск, лайки, подписки.",
+  "functions": [
+   "листать ленту",
+   "найти видео",
+   "лайкнуть"
+  ],
+  "scenarios": [
+   {
+    "name": "TikTok: найти",
+    "triggers": [
+     "найди в тиктоке {x}",
+     "поищи в тиктоке {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "https://www.tiktok.com/search?q={x}"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Instagram",
+  "packages": [
+   "com.instagram.android"
+  ],
+  "about": "Фото и рилсы: лента, сторис, директ, профили.",
+  "functions": [
+   "открыть профиль",
+   "листать рилсы",
+   "директ"
+  ],
+  "scenarios": [
+   {
+    "name": "Instagram: профиль",
+    "triggers": [
+     "открой инстаграм {x}",
+     "открой в инсте {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "https://instagram.com/{x}"
+     }
+    ]
+   },
+   {
+    "name": "Instagram: рилсы",
+    "triggers": [
+     "листай рилсы в инсте",
+     "включи рилсы"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "https://www.instagram.com/reels/"
+     },
+     {
+      "action": "wait",
+      "sec": 4
+     },
+     {
+      "action": "repeat",
+      "times": 25,
+      "steps": [
+       {
+        "action": "wait",
+        "sec": 7
+       },
+       {
+        "action": "swipe",
+        "dir": "up"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Карты",
+  "packages": [
+   "com.google.android.apps.maps",
+   "ru.yandex.yandexmaps",
+   "ru.dublgis.dgismobile"
+  ],
+  "about": "Карты: поиск мест, маршруты, пробки.",
+  "functions": [
+   "показать место",
+   "проложить маршрут"
+  ],
+  "scenarios": [
+   {
+    "name": "Карты: показать",
+    "triggers": [
+     "покажи на карте {x}",
+     "найди на карте {x}",
+     "где находится {x} на карте"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "geo:0,0?q={x}"
+     }
+    ]
+   },
+   {
+    "name": "Карты: маршрут",
+    "triggers": [
+     "маршрут до {x}",
+     "проложи маршрут до {x}",
+     "как доехать до {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "https://www.google.com/maps/dir/?api=1&destination={x}"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Spotify",
+  "packages": [
+   "com.spotify.music"
+  ],
+  "about": "Музыка и подкасты.",
+  "functions": [
+   "включить песню",
+   "найти подкаст"
+  ],
+  "scenarios": [
+   {
+    "name": "Spotify: найти",
+    "triggers": [
+     "включи в спотифай {x}",
+     "найди в спотифай {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "spotify:search:{x}"
+     },
+     {
+      "action": "wait",
+      "sec": 3
+     },
+     {
+      "action": "task",
+      "text": "включи первый результат «{x}»"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Почта",
+  "packages": [
+   "com.google.android.gm",
+   "ru.mail.mailapp",
+   "ru.yandex.mail"
+  ],
+  "about": "Электронная почта: входящие, письма, ответы.",
+  "functions": [
+   "прочитать входящие",
+   "написать письмо"
+  ],
+  "scenarios": [
+   {
+    "name": "Почта: письмо",
+    "triggers": [
+     "напиши письмо {x}",
+     "отправь письмо на {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "mailto:{x}"
+     }
+    ]
+   },
+   {
+    "name": "Почта: входящие",
+    "triggers": [
+     "прочитай почту",
+     "что в почте",
+     "проверь почту"
+    ],
+    "steps": [
+     {
+      "action": "open_app",
+      "text": "Gmail"
+     },
+     {
+      "action": "wait",
+      "sec": 3
+     },
+     {
+      "action": "read"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Chrome",
+  "packages": [
+   "com.android.chrome",
+   "com.yandex.browser",
+   "org.mozilla.firefox",
+   "com.opera.browser"
+  ],
+  "about": "Браузер: сайты, поиск, вкладки.",
+  "functions": [
+   "открыть сайт",
+   "найти в интернете"
+  ]
+ },
+ {
+  "name": "VK",
+  "packages": [
+   "com.vkontakte.android"
+  ],
+  "about": "Соцсеть ВКонтакте: лента, сообщения, музыка, клипы.",
+  "functions": [
+   "открыть страницу",
+   "сообщения",
+   "клипы"
+  ],
+  "scenarios": [
+   {
+    "name": "VK: страница",
+    "triggers": [
+     "открой в вк {x}"
+    ],
+    "steps": [
+     {
+      "action": "open_url",
+      "text": "https://vk.com/{x}"
+     }
+    ]
+   }
+  ]
+ }
+]

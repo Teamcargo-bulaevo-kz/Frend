@@ -133,6 +133,14 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
         // Команды новых функций: режим управления, запись, экраны приложения, уточнения
         FeatureCommands.parse(prompt)?.let { return runFeature(it) }
+        AppCommands.parse(prompt)?.let { (action, arg) ->
+            return when (action) {
+                "github_owner" -> { GitHubApps.setAccount(context, arg, GitHubApps.token(context)); GitHubApps.sync(context) }
+                "protect" -> ScreenActions.findApp(context, arg)?.let { (l, p) -> AppCatalog.setProtected(context, p, true); "«$l» теперь защищено: не управляю и не записываю." } ?: "Не нашёл «$arg»."
+                "unprotect" -> ScreenActions.findApp(context, arg)?.let { (l, p) -> AppCatalog.setProtected(context, p, false); "«$l» больше не защищено — могу управлять." } ?: "Не нашёл «$arg»."
+                else -> appsAction(action, arg)
+            }
+        }
         // Управление экраном: сценарии, «на экране …», режим агента
         ScreenAgent.manage(context, prompt)?.let { return it }
         ScreenAgent.explicitGoal(prompt)?.let { return ScreenAgent.run(context, it) }
@@ -205,6 +213,28 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         return resolveCanonical(match.canonical, prompt)
     }
 
+    /** Приложения: список, что умеет, изучить, GitHub. */
+    private suspend fun appsAction(action: String, app: String): String = when (action) {
+        "learn" -> if (app.isBlank()) "Какое приложение изучить?" else AppLearner.learn(context, app)
+        "learn_all" -> AppLearner.learnAll(context)
+        "github_sync" -> GitHubApps.sync(context)
+        "info" -> {
+            val found = ScreenActions.findApp(context, app)
+            if (found == null) "Не нашёл приложение «$app»."
+            else if (AppCatalog.isSensitive(context, found.second, found.first)) "«${found.first}» — защищённое приложение: им я не управляю."
+            else AppCatalog.describe(context, found.second, found.first) ?: "Про «${found.first}» пока ничего не знаю. Скажи «изучи приложение ${found.first}» — посмотрю сам."
+        }
+        else -> withContext(Dispatchers.IO) {
+            val all = AppCatalog.installed(context)
+            val rows = all.map { a -> listOf(a.label, when { a.sensitive -> "🔒 защищено"; a.learned -> "изучено"; a.known != null -> "знаю"; else -> "—" } +
+                (if (a.github != null) " · GitHub" else "") + (if (a.commands > 0) " · команд: ${a.commands}" else "")) }
+            val table = JSONObject().put("type", "table").put("title", "Приложения: ${all.size}").put("columns", JSONArray(listOf("Приложение", "Что знаю")))
+                .put("rows", JSONArray(rows.take(60).map { JSONArray(it) }))
+            "Приложений: ${all.size}, знаю или изучил: ${all.count { it.known != null || it.learned }}, защищено: ${all.count { it.sensitive }}. " +
+                "«Изучи приложение …» — пройду по экранам и сделаю сценарии." + VisualSpec.block(table)
+        }
+    }
+
     /** Действие новых функций по ключу [FeatureCommands]. */
     private suspend fun runFeature(key: String): String {
         fun open(c: Class<*>, title: String, extra: (android.content.Intent) -> Unit = {}): String {
@@ -213,6 +243,15 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return if (PhoneActions.launch(context, i)) "Открываю: $title" else "Не получилось открыть «$title»"
         }
         return when (key) {
+            "apps_learn_all" -> AppLearner.learnAll(context)
+            "apps_github" -> GitHubApps.sync(context)
+            "apps_list" -> appsAction("list", "")
+            "apps_learn_current" -> {
+                val svc = AssistantAccessibilityService.instance
+                val pkg = svc?.currentPackage().orEmpty()
+                if (svc == null || pkg.isBlank() || pkg == context.packageName) "Открой нужное приложение и скажи «Пятница, изучи это приложение»."
+                else AppLearner.learn(context, svc.currentAppLabel())
+            }
             "agent_on" -> ScreenAgent.setMode(context, true)
             "agent_off" -> ScreenAgent.setMode(context, false)
             "scripts" -> ScreenAgent.manage(context, "мои сценарии") ?: ""
@@ -371,7 +410,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     private suspend fun askModel(prompt: String, normalizedPhrase: String, fromVoice: Boolean = false): String {
         val history = ChatHistory.load(context)
         val recent = history.takeLast(4).map { it.text }
-        val groups = Tools.groupsFor(listOf(prompt) + recent)
+        // Свои приложения с Frend Connect, упомянутые в просьбе, — добавляем функции приложений
+        val connectHit = try { FrendConnect.targets(context).any { t -> TextMatch.normalize(t.label).let { it.length >= 3 && TextMatch.normalize(prompt).contains(it) } } } catch (_: Exception) { false }
+        val groups = Tools.groupsFor(listOf(prompt) + recent) + if (connectHit) setOf("apps") else emptySet()
         val commandMode = groups.isNotEmpty()
 
         val window = if (commandMode) commandHistory else chatHistory
@@ -390,6 +431,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             if (AssistantPrompt.wantsBoard(prompt) && PromptStore.builtInEnabled(context, PromptStore.BOARD)) put(JSONObject().put("role", "system").put("content", AssistantPrompt.BOARD_NOTE))
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }
+            // Что известно о приложениях из просьбы и команды своих приложений (Frend Connect)
+            try { AppCatalog.hintFor(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) } } catch (_: Exception) {}
+            try { FrendConnect.hint(context)?.let { put(JSONObject().put("role", "system").put("content", it)) } } catch (_: Exception) {}
             // Личная база знаний: подходящие записи подсказываем модели (номера, коды, справки пользователя)
             try {
                 val hits = OfflineBrain.search(context, prompt, 3).filter { it.score >= 2.0 }
@@ -697,6 +741,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             "screen_guide" -> if (a.optBoolean("auto", false)) ScreenAgent.run(context, a.optString("goal", ""))
                 else withContext(Dispatchers.Main) { ScreenGuide.start(context, a.optString("goal", ""), false) }
             "screen_agent" -> ScreenAgent.run(context, a.optString("goal", ""))
+            "apps" -> appsAction(a.optString("action", "list"), a.optString("app"))
+            "app_command" -> FrendConnect.call(context, a.optString("app"), a.optString("command"),
+                try { JSONObject(a.optString("args").ifBlank { "{}" }) } catch (_: Exception) { JSONObject() })
             "update_plan" -> "План принят"
             "teach" -> teach(a.optString("phrase"), a.optJSONArray("commands")?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }.orEmpty())
             "learned" -> learnedList()

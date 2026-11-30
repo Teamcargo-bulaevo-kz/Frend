@@ -122,7 +122,7 @@ object ScreenAgent {
 
     fun scripts(context: Context): List<Saved> {
         cache?.let { return it }
-        if (!seededOnce) { seededOnce = true; try { seed(context) } catch (_: Exception) {} }
+        if (!seededOnce) { seededOnce = true; try { seed(context) } catch (_: Exception) {}; try { AppCatalog.seedScenarios(context) } catch (_: Exception) {} }
         return dir(context).listFiles { f -> f.extension.equals("json", true) }.orEmpty().mapNotNull { f ->
             try {
                 val o = JSONObject(f.readText())
@@ -292,6 +292,20 @@ object ScreenAgent {
 
     @Volatile private var depth = 0
 
+    /** Долгая работа на экране (изучение приложения и т. п.) с полоской «■ Стоп» и защитой от обрывов. */
+    suspend fun work(context: Context, title: String, block: suspend () -> String): String = detached(context, title) {
+        stopRequested = false
+        running = true
+        try { bar("🤖 $title"); block() } finally {
+            running = false
+            withContext(Dispatchers.Main) { ScreenOverlay.removeAgentBar() }
+        }
+    }
+
+    suspend fun status(text: String) = bar(text)
+
+    fun stopped() = stopRequested
+
     private suspend fun detached(context: Context, title: String, block: suspend () -> String): String {
         val app = context.applicationContext
         // Вложенная подзадача уже внутри работающего задания — без новой обёртки
@@ -348,6 +362,12 @@ object ScreenAgent {
                 delay(if (round == 1) 700 else 500)
                 val nodes = withContext(Dispatchers.Main) { service.interactiveNodes(60) }
                 val appLabel = withContext(Dispatchers.Main) { service.currentAppLabel() }
+                val pkgNow = withContext(Dispatchers.Main) { service.currentPackage() }
+                // Банк, кошелёк, пароли, госуслуги — не трогаем
+                if (AppCatalog.isSensitive(app, pkgNow, appLabel)) {
+                    withContext(Dispatchers.Main) { service.globalAction("home") }
+                    return "«$appLabel» — защищённое приложение (деньги, пароли, документы). Им я не управляю — это сделай сам."
+                }
                 val screenText = withContext(Dispatchers.Main) { service.readScreen(1400) }.orEmpty()
                 val signature = appLabel + "|" + nodes.take(12).joinToString(",") { it.label }
                 // «Застрял» — только если действия, меняющие экран, несколько раз подряд ничего не изменили
@@ -414,6 +434,8 @@ object ScreenAgent {
             val user = buildString {
                 append("Задача: ").append(goal).append('\n')
                 append("Открыто: ").append(app).append('\n')
+                // Что известно об открытом приложении (встроенные знания, изученная карта, команды Frend Connect)
+                try { AppCatalog.describe(s, s.currentPackage(), app)?.let { append("Об этом приложении: ").append(it.take(700)).append('\n') } } catch (_: Exception) {}
                 if (history.isNotEmpty()) append("Уже сделано: ").append(history.takeLast(12).joinToString("; ")).append('\n')
                 if (unchanged) append("Внимание: экран не изменился после прошлых шагов.\n")
                 if (notes.isNotEmpty()) append("Прочитано раньше:\n").append(notes.last().take(1200)).append('\n')
@@ -515,14 +537,20 @@ object ScreenAgent {
                 "swipe" -> { main { s.swipeDir(st.dir) }; log += "свайп ${st.dir}"; if (record) recorded += st }
                 "back", "home", "recents" -> { withContext(Dispatchers.Main) { s.globalAction(st.action) }; log += st.action; if (record) recorded += st }
                 "open_app" -> {
+                    ScreenActions.findApp(context, st.text)?.let { (l, p) -> if (AppCatalog.isSensitive(context, p, l)) { failure = "«$l» — защищённое приложение, его не открываю"; return false } }
                     val r = withContext(Dispatchers.Main) { PhoneActions.openApp(context, st.text) }
                     delay(1600)
                     log += "открыл ${st.text}"; if (record) recorded += st
                     if (r.startsWith("Не ")) { failure = r; return false }
                 }
                 "open_url" -> {
-                    val url = st.text.trim().let { if (it.startsWith("http")) it else "https://$it" }
-                    withContext(Dispatchers.Main) { PhoneActions.openBrowser(context, url, null) }
+                    val raw = st.text.trim()
+                    // geo:, tg:, spotify:, mailto: — открываем в приложении; адрес без схемы — сайт
+                    val r = withContext(Dispatchers.Main) {
+                        if (Regex("^[a-z][a-z0-9+.\\-]*:").containsMatchIn(raw) && !raw.startsWith("http")) PhoneActions.openLink(context, raw)
+                        else PhoneActions.openBrowser(context, if (raw.startsWith("http")) raw else "https://$raw", null)
+                    }
+                    if (r.startsWith("Не ")) { failure = r; return false }
                     delay(2500)
                     log += "открыл сайт ${st.text}"; if (record) recorded += st
                 }

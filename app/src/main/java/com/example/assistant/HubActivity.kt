@@ -44,6 +44,7 @@ class HubActivity : KitActivity() {
             Tile("📡", "Живой экран") { ScreenQuick.toggleLive(this) },
             Tile("🤖", if (ScreenAgent.mode(this)) "Управление: вкл" else "Управление экраном") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
             Tile("🖐", "Сделай за меня") { prefill("На экране ") },
+            Tile("📲", "Приложения и интеграции") { open(AppsActivity::class.java) },
             Tile("📜", "Сценарии и обучение") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
             Tile("⏺", "Записать показом") { run("запиши сценарий") }
         ))

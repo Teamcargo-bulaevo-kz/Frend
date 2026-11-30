@@ -23,7 +23,11 @@ object FeatureCommands {
         "переспрашивай если не уверен" to "clarify_normal",
         "не переспрашивай" to "clarify_never",
         "показывай наглядно чаще" to "visual_often",
-        "показывай схемы реже" to "visual_rare"
+        "показывай схемы реже" to "visual_rare",
+        "изучи все приложения" to "apps_learn_all",
+        "изучи мои приложения с гитхаба" to "apps_github",
+        "покажи мои приложения" to "apps_list",
+        "изучи это приложение" to "apps_learn_current"
     )
 
     val canonicals: Set<String> get() = canon.keys
