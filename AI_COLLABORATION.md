@@ -400,4 +400,4 @@ This file is the persistent handoff point for every work session on this reposit
 - Встроенные сценарии `assets/brain/scenarios.json` (досев как у навыков), кэш списка, защита от рекурсии подзадач.
 - Предобучение: `assets/brain/features.tsv` + `FeatureCommands` (каноны → действия), загрузка в понималку и в дообучение Groq.
 - Уточнения: `PromptStore.clarifyLevel/intentConfidence/clarifyNote/guessThreshold`, «Ты имеешь в виду …?» (`pendingGuess`, «да» → `OfflineBrain.addExample`), инструкция модели и правило агента по уровню; настройки в «Главном» и в «Промпт и навыки».
-Тесты: `TeachAndClarifyTest`. На телефоне НЕ проверялось.
+Тесты: `TeachAndClarifyTest`. Проверено: CI 46368897279 зелёный. На телефоне НЕ проверялось.
