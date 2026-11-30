@@ -235,7 +235,7 @@ object ScreenOverlay {
     // ---------------------------------------------------------------- управление экраном
 
     /** Полоска сверху: что делает ассистент, и «■ Стоп». Касания мимо неё идут в приложение. */
-    fun showAgentBar(text: String) {
+    fun showAgentBar(text: String, stopLabel: String = "■ Стоп", onStop: () -> Unit = { ScreenAgent.stop() }) {
         val s = service() ?: return
         agentText?.let { it.text = text; return }
         val row = LinearLayout(s).apply {
@@ -247,9 +247,9 @@ object ScreenOverlay {
         val t = TextView(s).apply { this.text = text; setTextColor(Color.WHITE); textSize = 13.5f; maxLines = 2 }
         row.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(TextView(s).apply {
-            this.text = "■ Стоп"; setTextColor(Color.rgb(255, 140, 140)); textSize = 14f
+            this.text = stopLabel; setTextColor(Color.rgb(255, 140, 140)); textSize = 14f
             setPadding(dp(s, 12), dp(s, 6), dp(s, 10), dp(s, 6))
-            setOnClickListener { ScreenAgent.stop() }
+            setOnClickListener { onStop() }
         })
         val dm = s.resources.displayMetrics
         val p = params((dm.widthPixels * 0.86).toInt(), WindowManager.LayoutParams.WRAP_CONTENT).apply {

@@ -22,12 +22,13 @@ class PromptSkillsActivity : KitActivity() {
 
     override val screenTitle = "Промпт и навыки"
 
-    private var tab = 0
+    private var tab = -1
 
     override fun build() {
+        if (tab < 0) tab = intent.getIntExtra("tab", 0).coerceIn(0, 3)
         headerActions.removeAllViews()
         headerButton("+", "Добавить") {
-            when (tab) { 1 -> editSkill(null); 0 -> editInstruction(null); 2 -> toast("Попроси что-нибудь сделать на экране, потом скажи «сохрани как сценарий …»"); else -> toast("Выученное пополняется само") }
+            when (tab) { 1 -> editSkill(null); 0 -> editInstruction(null); 2 -> teachScenario(); else -> toast("Выученное пополняется само") }
         }
         val tabs = MaterialButtonToggleGroup(this).apply { isSingleSelection = true; isSelectionRequired = true }
         listOf("Промпт", "Навыки", "Сценарии", "Выученное").forEachIndexed { i, t ->
@@ -48,6 +49,17 @@ class PromptSkillsActivity : KitActivity() {
         val field = field("Пиши как другу, коротко…", PromptStore.custom(this), multiLine = true)
         box.addView(field)
         button("Сохранить указания", box, outlined = false) { PromptStore.setCustom(this, field.text.toString()); toast("Сохранено") }
+
+        section("Уточнения", "Как часто переспрашивать, если не уверен. Голосом: «уточняй чаще», «переспрашивай, если не уверен», «не переспрашивай».")
+        val levels = listOf("often" to "Чаще", "normal" to "Если не уверен", "never" to "Не спрашивать")
+        val group = MaterialButtonToggleGroup(this).apply { isSingleSelection = true; isSelectionRequired = true }
+        levels.forEachIndexed { i, (_, title) ->
+            group.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { id = 3000 + i; text = title; isAllCaps = false; textSize = 13f },
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        group.check(3000 + levels.indexOfFirst { it.first == PromptStore.clarifyLevel(this) }.coerceAtLeast(0))
+        group.addOnButtonCheckedListener { _, id, checked -> if (checked) PromptStore.setClarifyLevel(this, levels[id - 3000].first) }
+        content.addView(group, LinearLayout.LayoutParams(-1, -2))
 
         section("Встроенные инструкции", "Подключаются к запросу, когда нужны. Выключи — и модель перестанет так делать. Нажми на название, чтобы прочитать текст.")
         PromptStore.builtIns.forEach { b ->
@@ -141,12 +153,21 @@ class PromptSkillsActivity : KitActivity() {
 
     private fun screenScripts() {
         section("Сценарии экрана", "Что ассистент делал на экране и сохранил: «листай ленту», «ответь Максиму». Запускаются без модели и без интернета. Попроси что-нибудь на экране, потом скажи «сохрани как сценарий …». Файлы — Assistant/Сценарии.")
+        button("⏺ Записать показом: делаю сам — ты запоминаешь", outlined = false) {
+            val name = field("Как назвать: проверить почту")
+            formDialog("Запись сценария", listOf(name), "Начать") { (n) ->
+                toast(ScreenRecorder.start(this, n).take(120))
+                if (ScreenRecorder.recording) moveTaskToBack(true)
+            }
+        }
+        button("✍ Научить словами: открой хром, открой сайт…, нажми…") { teachScenario() }
         val list = ScreenAgent.scripts(this)
         if (list.isEmpty()) { empty("Сценариев пока нет."); return }
         list.forEach { sc ->
             val c = card()
             c.addView(label(sc.name, 15.5f, bold = true))
-            c.addView(label("Задача: ${sc.goal.ifBlank { "—" }} · шагов: ${AgentScript.cost(sc.steps)}", 12.5f, dim = true))
+            c.addView(label("Фразы: ${(sc.triggers.ifEmpty { listOf(sc.name) }).joinToString(", ")}", 12.5f, dim = true))
+            c.addView(label(sc.steps.take(8).joinToString(" → ") { ScreenRecorder.describe(it) }, 12.5f, dim = true))
             val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             fun small(t: String, a: () -> Unit) = actions.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                 text = t; isAllCaps = false; textSize = 13.5f; setOnClickListener { a() }
@@ -155,6 +176,19 @@ class PromptSkillsActivity : KitActivity() {
             small("Шаги") { showText(sc.name, AgentScript.toJson(sc.steps).toString(2)) }
             small("Удалить") { confirm("Удалить сценарий «${sc.name}»?") { ScreenAgent.deleteScript(this, sc.name); rebuild() } }
             c.addView(actions)
+        }
+    }
+
+    /** «+» на вкладке сценариев: название, фразы запуска и шаги словами — по одному в строке. */
+    private fun teachScenario() {
+        val name = field("Название: проверить почту")
+        val triggers = field("Фразы запуска через запятую (можно пусто)")
+        val steps = field("Шаги по одному в строке:\nоткрой хром\nоткрой сайт mail.ru\nнажми Войти\nподожди 3\nпрочитай", multiLine = true)
+        formDialog("Научить сценарию", listOf(name, triggers, steps)) { (n, t, st) ->
+            if (n.isBlank() || st.isBlank()) { toast("Нужны название и шаги"); return@formDialog }
+            val parsed = AgentScript.fromDescription(st.replace("\n", ", "))
+            toast(ScreenAgent.saveScript(this, n, n, parsed, PromptStore.splitTriggers(t) + n).take(120))
+            rebuild()
         }
     }
 

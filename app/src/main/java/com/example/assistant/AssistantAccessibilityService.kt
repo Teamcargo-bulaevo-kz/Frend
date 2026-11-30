@@ -291,6 +291,14 @@ class AssistantAccessibilityService : AccessibilityService() {
         else -> swipe(0.5f, 0.78f, 0.5f, 0.25f)
     }
 
+    /** «Ввод» в поле, где курсор (поиск, адресная строка). Android 11+ — действием поля, иначе клавишей через Shizuku. */
+    fun pressEnter(): Boolean {
+        val field = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (field != null && android.os.Build.VERSION.SDK_INT >= 30 &&
+            field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
+        return try { Shell.available(this) && Shell.control(this, "input keyevent 66", 3000).ok } catch (_: Exception) { false }
+    }
+
     /** Долгое нажатие в точке. */
     fun longPress(x: Float, y: Float): Boolean {
         if (x < 0 || y < 0) return false
@@ -458,6 +466,8 @@ class AssistantAccessibilityService : AccessibilityService() {
         if (pkg == packageName) return
         // Перевод поверх экрана убираем, когда пользователь ушёл на другое окно
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) ScreenOverlay.onWindowChanged(pkg)
+        // Обучение показом: пока идёт запись, действия пользователя становятся шагами сценария
+        if (ScreenRecorder.recording) try { ScreenRecorder.onEvent(this, e) } catch (_: Exception) {}
         // Подсказки «покажи как»: пользователь нажал или открылся новый экран — пора следующий шаг
         if (e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) ScreenGuide.onScreenChanged()
     }

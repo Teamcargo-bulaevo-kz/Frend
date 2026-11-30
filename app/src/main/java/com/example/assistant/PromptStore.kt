@@ -40,6 +40,29 @@ object PromptStore {
     fun builtInEnabled(context: Context, id: String) = prefs(context).getBoolean("prompt_builtin_$id", true)
     fun setBuiltIn(context: Context, id: String, on: Boolean) = prefs(context).edit().putBoolean("prompt_builtin_$id", on).apply()
 
+    /** Как переспрашивать: often — чаще уточнять, normal — когда не уверен, never — не переспрашивать (кроме необратимого). */
+    fun clarifyLevel(context: Context): String = prefs(context).getString("clarify_level", "normal") ?: "normal"
+    fun setClarifyLevel(context: Context, level: String) = prefs(context).edit().putString("clarify_level", level).apply()
+
+    /** Насколько понималка должна быть уверена, чтобы выполнять команду сама (45–80 %). */
+    fun intentConfidence(context: Context): Int = prefs(context).getInt("intent_confidence", 58).coerceIn(45, 80)
+    fun setIntentConfidence(context: Context, v: Int) = prefs(context).edit().putInt("intent_confidence", v.coerceIn(45, 80)).apply()
+
+    /** Инструкция модели про уточнения по уровню. Чистая логика, тесты. */
+    fun clarifyNote(level: String): String = when (level) {
+        "often" -> "УТОЧНЯЙ ЧАЩЕ. Если в просьбе не хватает важного (кому, когда, что именно, какое приложение, сколько) или её можно понять по-разному — " +
+            "сначала задай ОДИН короткий вопрос с 2–3 вариантами ответа и ничего не делай, пока не ответят. Однозначные простые команды выполняй сразу."
+        "never" -> "НЕ ПЕРЕСПРАШИВАЙ. Выбирай самое вероятное толкование, сразу делай и одной фразой скажи, как понял. Спрашивай только перед необратимым (оплата, удаление) и если без ответа действие невозможно."
+        else -> "ЕСЛИ НЕ УВЕРЕН, что правильно понял (меньше ~70 %) или не хватает нужного (кому, когда, что), — задай один короткий уточняющий вопрос с 2–3 вариантами. Если понятно — делай сразу, без вопросов."
+    }
+
+    /** Порог «спросить, ты это имел в виду?» для понималки: ниже уверенности, но не совсем мимо. */
+    fun guessThreshold(level: String, confidence: Int): Double = when (level) {
+        "often" -> (confidence - 18) / 100.0
+        "never" -> 2.0 // не спрашивать
+        else -> (confidence - 12) / 100.0
+    }
+
     /** Как часто показывать наглядно: often — почти всегда, normal — в беседе и по просьбе, rare — только по просьбе. */
     fun visualLevel(context: Context): String = prefs(context).getString("visual_level", "often") ?: "often"
     fun setVisualLevel(context: Context, level: String) = prefs(context).edit().putString("visual_level", level).apply()

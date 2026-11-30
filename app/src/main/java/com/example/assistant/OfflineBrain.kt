@@ -179,6 +179,8 @@ object OfflineBrain {
         ex += IntentModel.parseTsv(asset(context, "brain/intents.tsv"))
         // Открытый набор MASSIVE (Amazon, CC BY 4.0): русские фразы голосовым помощникам — и примеры, и «не-команды»
         ex += IntentModel.parseTsv(asset(context, "brain/massive_ru.tsv"))
+        // Новые функции (управление экраном, сценарии, расписание, уточнения) — предобучено
+        ex += IntentModel.parseTsv(asset(context, "brain/features.tsv"))
         try { userIntentsFile(context).takeIf { it.exists() }?.let { ex += IntentModel.parseTsv(it.readText()) } } catch (_: Exception) {}
         skills(context).filter { it.enabled }.forEach { s -> (s.triggers + s.name).forEach { ex += ("skill:" + s.name) to it } }
         ex += learnedExamples
@@ -189,7 +191,30 @@ object OfflineBrain {
     fun understand(context: Context, prompt: String, relaxed: Boolean = false): IntentModel.Match? {
         val words = TextMatch.normalize(prompt).split(' ').size
         if (words > 10) return null // длинные фразы — это вопросы и беседа, а не команды
-        return if (relaxed) model(context).predict(prompt, 0.45, 0.04) else model(context).predict(prompt)
+        val min = PromptStore.intentConfidence(context) / 100.0
+        return if (relaxed) model(context).predict(prompt, (min - 0.13).coerceAtLeast(0.4), 0.04) else model(context).predict(prompt, min)
+    }
+
+    /** Лучшая догадка ниже порога уверенности — чтобы переспросить «ты имел в виду …?». */
+    fun guess(context: Context, prompt: String, minScore: Double): IntentModel.Match? {
+        if (TextMatch.normalize(prompt).split(' ').size > 10) return null
+        val all = model(context).rank(prompt)
+        val best = all.firstOrNull() ?: return null
+        if (best.canonical == IntentModel.NONE || best.score < minScore) return null
+        return best
+    }
+
+    /** Ответ «да» на «ты имел в виду …?» — запоминаем фразу как пример команды (понималка учится). */
+    fun addExample(context: Context, canonical: String, phrase: String) {
+        if (canonical.startsWith("learned:")) return
+        val p = TextMatch.normalize(phrase)
+        if (p.isBlank() || p.length > 80) return
+        try {
+            val f = userIntentsFile(context)
+            if (!f.exists()) f.writeText("# Выучено из жизни и придумано Groq. Можно править.\n")
+            f.appendText("\n$canonical\t$p")
+        } catch (_: Exception) {}
+        invalidate()
     }
 
     fun stats(context: Context): String {
@@ -202,7 +227,8 @@ object OfflineBrain {
      * они сохраняются в Assistant/База/понималка.tsv и сразу учитываются. Блокирующий (сеть).
      */
     suspend fun train(context: Context, client: GroqClient, extraCanonicals: List<String> = emptyList()): String {
-        val canon = (IntentModel.parseTsv(asset(context, "brain/intents.tsv")).map { it.first }.distinct() + extraCanonicals).distinct()
+        val canon = (IntentModel.parseTsv(asset(context, "brain/intents.tsv")).map { it.first }.distinct() +
+            IntentModel.parseTsv(asset(context, "brain/features.tsv")).map { it.first }.distinct() + extraCanonicals).distinct()
             .filter { it != IntentModel.NONE }
         val existing = LinkedHashMap<String, MutableList<String>>()
         try { IntentModel.parseTsv(userIntentsFile(context).takeIf { it.exists() }?.readText().orEmpty()).forEach { (c, t) -> if (t != c) existing.getOrPut(c) { ArrayList() }.add(t) } } catch (_: Exception) {}

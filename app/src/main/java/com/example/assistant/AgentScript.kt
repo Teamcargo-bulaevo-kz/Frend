@@ -28,11 +28,11 @@ object AgentScript {
     /** Ответ модели на один круг: что думает, что сказать, какие шаги сделать и закончено ли. */
     data class Reply(val thought: String, val say: String, val steps: List<Step>, val done: Boolean, val ask: Boolean)
 
-    val actions = setOf("tap", "long_press", "type", "send", "scroll", "swipe", "back", "home", "recents", "open_app",
-        "wait", "wait_for", "read", "say", "repeat", "if_text", "done", "ask")
+    val actions = setOf("tap", "long_press", "type", "send", "enter", "scroll", "swipe", "back", "home", "recents", "open_app", "open_url",
+        "wait", "wait_for", "read", "say", "repeat", "if_text", "task", "done", "ask")
 
     /** Шаги, после которых экран другой и старые номера элементов не годятся. */
-    val changesScreen = setOf("tap", "long_press", "send", "scroll", "swipe", "back", "home", "recents", "open_app", "repeat", "if_text")
+    val changesScreen = setOf("tap", "long_press", "send", "enter", "scroll", "swipe", "back", "home", "recents", "open_app", "open_url", "repeat", "if_text", "task")
 
     private const val MAX_STEPS = 60
     private const val MAX_TIMES = 300
@@ -41,7 +41,8 @@ object AgentScript {
         "click" to "tap", "press" to "tap", "нажми" to "tap", "input" to "type", "write" to "type", "enter" to "type",
         "scroll_down" to "scroll", "scroll_up" to "scroll", "swipe_up" to "swipe", "swipe_down" to "swipe", "swipe_left" to "swipe", "swipe_right" to "swipe",
         "open" to "open_app", "launch" to "open_app", "sleep" to "wait", "pause" to "wait", "loop" to "repeat", "finish" to "done",
-        "stop" to "done", "question" to "ask", "speak" to "say", "if" to "if_text", "submit" to "send"
+        "stop" to "done", "question" to "ask", "speak" to "say", "if" to "if_text", "submit" to "send",
+        "url" to "open_url", "open_site" to "open_url", "browse" to "open_url", "ime_enter" to "enter", "key_enter" to "enter", "goal" to "task", "subtask" to "task"
     )
 
     fun parseReply(text: String): Reply? {
@@ -84,7 +85,7 @@ object AgentScript {
 
     private fun valid(s: Step): Boolean = when (s.action) {
         "tap", "long_press" -> s.target > 0 || s.text.isNotBlank()
-        "type", "open_app", "wait_for", "if_text" -> s.text.isNotBlank()
+        "type", "open_app", "open_url", "wait_for", "if_text", "task" -> s.text.isNotBlank()
         "repeat" -> s.steps.isNotEmpty()
         else -> true
     }
@@ -114,6 +115,95 @@ object AgentScript {
                 if (s.otherwise.isNotEmpty()) put("else", toJson(s.otherwise))
             })
         }
+    }
+
+    // ---------------------------------------------------------------- обучение словами
+
+    /**
+     * «Открой хром, открой сайт ya.ru, нажми „Войти“, введи почту, нажми ввод» → шаги сценария.
+     * Понятное — сразу в шаги (работает без интернета), непонятный кусок становится подзадачей task,
+     * которую при запуске доделает управление экраном. Текст для ввода и адреса сохраняются как сказаны.
+     */
+    fun fromDescription(text: String): List<Step> {
+        val parts = text.split(Regex("\\s*(?:[,;\\n]|\\s+потом\\s+|\\s+затем\\s+|\\s+после этого\\s+|\\s+и\\s+(?=(?:открой|нажми|введи|напиши|отправь|листай|пролистай|подожди|жди|прочитай|вернись|зайди|перейди|запусти|свайп)))\\s*"))
+            .map { it.trim().trim('.', ' ').replace(Regex("^(?:а\\s+)?(?:потом|затем|после этого|дальше|далее|и)\\s+", RegexOption.IGNORE_CASE), "") }
+            .filter { it.isNotEmpty() }
+        return parts.mapNotNull { stepFromWords(it) }
+    }
+
+    private val urlLike = Regex("^(https?://)?[\\p{L}0-9-]+(\\.[\\p{L}0-9-]+)+(/\\S*)?$")
+
+    private fun unquote(s: String) = s.trim().trim('«', '»', '"', '\'', '“', '”', '„', ' ')
+
+    fun stepFromWords(raw: String): Step? {
+        val low = raw.lowercase().replace('ё', 'е').trim()
+        fun after(vararg prefixes: String): String? = prefixes.firstOrNull { low.startsWith("$it ") }?.let { unquote(raw.trim().substring(it.length)) }
+        fun num(s: String) = Regex("\\d+(?:[.,]\\d+)?").find(Calc.wordsToDigits(s))?.value?.replace(',', '.')?.toDoubleOrNull()
+        after("открой сайт", "зайди на сайт", "перейди на сайт", "открой страницу", "зайди на", "перейди на")?.let { return Step("open_url", text = it) }
+        after("открой", "запусти", "зайди в")?.let { rest ->
+            val r = rest.removePrefix("приложение ").trim()
+            return if (urlLike.matches(r)) Step("open_url", text = r) else Step("open_app", text = r)
+        }
+        if (low in setOf("нажми ввод", "нажми enter", "нажми энтер", "ввод", "enter", "энтер", "подтверди ввод")) return Step("enter")
+        after("долго нажми на", "долго нажми", "зажми")?.let { return Step("long_press", text = it.removePrefix("кнопку ").trim()) }
+        after("нажми на кнопку", "нажми кнопку", "нажми на", "нажми", "тапни", "кликни", "выбери")?.let { return Step("tap", text = it) }
+        after("введи", "напечатай", "впиши", "напиши в поле", "напиши")?.let { return Step("type", text = it) }
+        if (low == "отправь" || low == "отправить" || low == "нажми отправить") return Step("send")
+        Regex("^(?:листай|пролистай) (?:ленту|видео|рилсы|шортсы)(?: (\\d+) раз\\p{L}*)?").find(Calc.wordsToDigits(low))?.let { m ->
+            val n = m.groupValues[1].toIntOrNull() ?: 20
+            return Step("repeat", times = n.coerceIn(1, 300), steps = listOf(Step("wait", sec = 6.0), Step("swipe", dir = "up")))
+        }
+        if (low.startsWith("листай") || low.startsWith("пролистай") || low.startsWith("прокрути")) return Step("scroll", dir = if (low.contains("вверх") || low.contains("наверх")) "up" else "down")
+        if (low.startsWith("свайп")) return Step("swipe", dir = when { low.contains("вниз") -> "down"; low.contains("влево") -> "left"; low.contains("вправо") -> "right"; else -> "up" })
+        if (low in setOf("назад", "вернись", "вернись назад", "нажми назад")) return Step("back")
+        if (low in setOf("домой", "на главный экран", "выйди на рабочий стол", "на рабочий стол")) return Step("home")
+        if (low.startsWith("подожди") || low.startsWith("жди") || low.startsWith("пауза")) return Step("wait", sec = (num(low) ?: 2.0).coerceIn(0.3, 120.0))
+        after("дождись", "жди пока появится")?.let { return Step("wait_for", text = it, sec = 10.0) }
+        if (low.startsWith("прочитай") || low.startsWith("прочти")) return Step("read")
+        after("скажи")?.let { return Step("say", text = it) }
+        return if (raw.isNotBlank()) Step("task", text = raw.trim()) else null
+    }
+
+    private val teachRe = Regex("^(?:научись|выучи|запомни сценарий|запомни алгоритм|научу тебя|новый сценарий)\\s+(?:сценарию\\s+|алгоритму\\s+|сценарий\\s+)?[«\"]?([^:—–«»\"]{2,60}?)[»\"]?\\s*[:—–]\\s*(.+)$", RegexOption.IGNORE_CASE)
+
+    /** «научись X: шаг, шаг, шаг» → (название, шаги). null — это не обучение сценарию. */
+    fun teach(prompt: String): Pair<String, List<AgentScript.Step>>? {
+        val m = teachRe.find(prompt.trim()) ?: return null
+        val name = TextMatch.normalize(m.groupValues[1])
+        if (name.isBlank() || name.startsWith("когда")) return null
+        return name to AgentScript.fromDescription(m.groupValues[2])
+    }
+
+    // ---------------------------------------------------------------- фразы запуска и параметры
+
+    /**
+     * Фраза запуска сценария: «листай ленту» или с местом для слов — «найди в ютубе {x}».
+     * Возвращает значения мест ({x} → «котики») или null, если фраза не та.
+     */
+    fun matchTrigger(trigger: String, phrase: String): Map<String, String>? {
+        val t = TextMatch.normalize(phrase)
+        val parts = trigger.trim().lowercase().replace('ё', 'е').split(Regex("\\s+"))
+        val names = ArrayList<String>()
+        val pattern = parts.joinToString("\\s+") { w ->
+            val m = Regex("^\\{(\\w+)\\}$").find(w)
+            if (m != null) { names += m.groupValues[1]; "(.+?)" } else Regex.escape(TextMatch.normalize(w))
+        }
+        val re = Regex("^$pattern$")
+        val m = re.find(t) ?: return null
+        return names.mapIndexed { i, n -> n to m.groupValues[i + 1] }.toMap()
+    }
+
+    /** Подставляет значения мест в шаги («введи {x}» → «введи котики»). */
+    fun fill(steps: List<Step>, values: Map<String, String>): List<Step> = if (values.isEmpty()) steps else steps.map { s ->
+        var text = s.text
+        values.forEach { (k, v) ->
+            // в адрес сайта слова вставляются закодированными: «котики смешные» → котики+смешные
+            val value = if (s.action == "open_url" && text.startsWith("http")) java.net.URLEncoder.encode(v, "UTF-8") else v
+            text = text.replace("{$k}", value)
+        }
+        // «листай ленту 10 раз» — число повторов из фразы
+        val times = if (s.action == "repeat") values["n"]?.let { Calc.wordsToDigits(it).trim().toIntOrNull() }?.coerceIn(1, 300) ?: s.times else s.times
+        s.copy(text = text, times = times, steps = fill(s.steps, values), otherwise = fill(s.otherwise, values))
     }
 
     /**

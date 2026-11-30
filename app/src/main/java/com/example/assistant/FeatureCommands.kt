@@ -1,0 +1,43 @@
+package com.example.assistant
+
+/**
+ * Команды новых функций (управление экраном, сценарии, запись, расписание, экраны приложения, уточнения,
+ * наглядность). Канонические фразы — в assets/brain/features.tsv: понималка сводит к ним разговорные варианты,
+ * а этот разбор превращает канон в действие. Чистый Kotlin, есть тесты.
+ */
+object FeatureCommands {
+
+    private val canon = mapOf(
+        "включи управление экраном" to "agent_on",
+        "выключи управление экраном" to "agent_off",
+        "мои сценарии" to "scripts",
+        "запиши сценарий" to "record",
+        "закончи запись сценария" to "record_stop",
+        "что запланировано" to "scheduled",
+        "отмени все запланированное" to "scheduled_cancel_all",
+        "открой заметки" to "open_notes",
+        "открой проводник" to "open_explorer",
+        "открой меню возможностей" to "open_hub",
+        "открой промпт и навыки" to "open_prompt",
+        "переспрашивай чаще" to "clarify_often",
+        "переспрашивай если не уверен" to "clarify_normal",
+        "не переспрашивай" to "clarify_never",
+        "показывай наглядно чаще" to "visual_often",
+        "показывай схемы реже" to "visual_rare"
+    )
+
+    val canonicals: Set<String> get() = canon.keys
+
+    /** Ключ действия или null. */
+    fun parse(text: String): String? {
+        val t = TextMatch.normalize(text)
+        canon[t]?.let { return it }
+        return when {
+            Regex("^(уточняй|переспрашивай) (чаще|всегда|побольше)$").matches(t) -> "clarify_often"
+            Regex("^(не переспрашивай|не уточняй|хватит переспрашивать)$").matches(t) -> "clarify_never"
+            t == "открой проводник ассистента" || t == "открой проводник файлов" -> "open_explorer"
+            t == "открой меню" || t == "покажи меню" -> "open_hub"
+            else -> null
+        }
+    }
+}

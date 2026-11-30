@@ -25,9 +25,14 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         /** Действие, которое ждёт ответа «да» или «нет»; живёт 5 минут. */
         @Volatile var pendingState: Pending? = null
 
+        /** «Ты имел в виду …?»: догадка понималки, ждёт «да» или «нет». */
+        class Guess(val canonical: String, val phrase: String, val at: Long)
+        @Volatile var pendingGuess: Guess? = null
+
         /** Ждёт ли ассистент ответа «да/нет» (для голосового режима: слушать без слова активации). */
         fun hasPendingConfirmation(): Boolean =
-            pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false
+            pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
+                pendingGuess?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false
         const val CONFIRM_TTL_MS = 5 * 60_000L
     }
 
@@ -73,6 +78,18 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
     suspend fun handle(prompt: String, fromVoice: Boolean = false): String {
         currentPrompt = prompt
+        // Ответ на «Ты имел в виду …?»: да — делаем и запоминаем фразу, нет — просим сказать иначе
+        pendingGuess?.let { g ->
+            pendingGuess = null
+            if (System.currentTimeMillis() - g.at < CONFIRM_TTL_MS) {
+                if (Confirm.isYes(prompt)) {
+                    OfflineBrain.addExample(context, g.canonical, g.phrase)
+                    val r = resolveCanonical(g.canonical, g.phrase) ?: "Не получилось выполнить."
+                    return "$r\n(Запомнил: «${g.phrase}» — это «${guessTitle(g.canonical, g.phrase)}».)"
+                }
+                if (Confirm.isNo(prompt)) return "Понял, не то. Скажи по-другому — или научи: «когда я говорю …, делай …»."
+            }
+        }
         // Ответ на вопрос «Удалить? Скажи да или нет»
         val waiting = pendingState
         if (waiting != null) {
@@ -114,6 +131,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             ScheduledCommands.parse(prompt)?.let { return ScheduledCommands.add(context, it.command, it.at, it.daily) }
         }
 
+        // Команды новых функций: режим управления, запись, экраны приложения, уточнения
+        FeatureCommands.parse(prompt)?.let { return runFeature(it) }
         // Управление экраном: сценарии, «на экране …», режим агента
         ScreenAgent.manage(context, prompt)?.let { return it }
         ScreenAgent.explicitGoal(prompt)?.let { return ScreenAgent.run(context, it) }
@@ -141,6 +160,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         withContext(Dispatchers.IO) { OfflineBrain.skillFor(context, prompt) }?.let { return runSkill(it) }
         // Понималка: команда своими словами («вырубай инет» → «отключи мобильный интернет»), без модели
         understood(prompt, relaxed = false)?.let { return it }
+        // Не уверен — переспросить (когда без модели, или когда просили уточнять чаще)
+        askGuess(prompt, offline = OfflineBrain.mode(context) == "offline" || BuildConfig.GROQ_API_KEY.isBlank())?.let { return it }
 
         if (OfflineBrain.mode(context) == "offline") return offlineAnswer(prompt)
         return try {
@@ -184,7 +205,36 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         return resolveCanonical(match.canonical, prompt)
     }
 
+    /** Действие новых функций по ключу [FeatureCommands]. */
+    private suspend fun runFeature(key: String): String {
+        fun open(c: Class<*>, title: String, extra: (android.content.Intent) -> Unit = {}): String {
+            val i = android.content.Intent(context, c).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            extra(i)
+            return if (PhoneActions.launch(context, i)) "Открываю: $title" else "Не получилось открыть «$title»"
+        }
+        return when (key) {
+            "agent_on" -> ScreenAgent.setMode(context, true)
+            "agent_off" -> ScreenAgent.setMode(context, false)
+            "scripts" -> ScreenAgent.manage(context, "мои сценарии") ?: ""
+            "record" -> ScreenRecorder.start(context, "")
+            "record_stop" -> ScreenRecorder.finish(context, null)
+            "scheduled" -> ScheduledCommands.list(context)
+            "scheduled_cancel_all" -> ScheduledCommands.cancel(context, "все")
+            "open_notes" -> open(NotesActivity::class.java, "заметки и память")
+            "open_explorer" -> open(ExplorerActivity::class.java, "проводник")
+            "open_hub" -> open(HubActivity::class.java, "меню возможностей")
+            "open_prompt" -> open(PromptSkillsActivity::class.java, "промпт и навыки")
+            "clarify_often" -> { PromptStore.setClarifyLevel(context, "often"); "Хорошо, буду уточнять чаще: если что-то неясно — сначала спрошу." }
+            "clarify_normal" -> { PromptStore.setClarifyLevel(context, "normal"); "Хорошо: переспрашиваю, только когда не уверен." }
+            "clarify_never" -> { PromptStore.setClarifyLevel(context, "never"); "Хорошо, без лишних вопросов: делаю самое вероятное и говорю, как понял. Перед необратимым всё равно спрошу." }
+            "visual_often" -> { PromptStore.setVisualLevel(context, "often"); "Буду показывать наглядно почти всегда." }
+            "visual_rare" -> { PromptStore.setVisualLevel(context, "rare"); "Схемы и диаграммы — только по просьбе." }
+            else -> "Не понял команду."
+        }
+    }
+
     private suspend fun resolveCanonical(canonical: String, prompt: String): String? {
+        FeatureCommands.parse(canonical)?.let { return runFeature(it) }
         if (canonical.startsWith("skill:")) {
             val name = canonical.removePrefix("skill:")
             return withContext(Dispatchers.IO) { OfflineBrain.skills(context).firstOrNull { it.name == name } }?.let { runSkill(it) }
@@ -211,7 +261,25 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     }
 
     /** Без интернета: понималка «помягче», потом база знаний, иначе честно говорим, что умеем офлайн. */
+    /** «Ты имеешь в виду «отключи интернет»?» — если понималка почти уверена. null — не спрашиваем. */
+    private fun askGuess(prompt: String, offline: Boolean): String? {
+        val level = PromptStore.clarifyLevel(context)
+        if (level == "never" || (!offline && level != "often")) return null
+        val g = try { OfflineBrain.guess(context, prompt, PromptStore.guessThreshold(level, PromptStore.intentConfidence(context))) } catch (_: Exception) { null } ?: return null
+        if (g.canonical.contains("{n}") && IntentModel.fill(g.canonical, prompt) == null) return null
+        pendingGuess = Guess(g.canonical, prompt, System.currentTimeMillis())
+        return "Ты имеешь в виду «${guessTitle(g.canonical, prompt)}»? Скажи «да» или «нет»."
+    }
+
+    private fun guessTitle(canonical: String, phrase: String): String = when {
+        canonical.startsWith("skill:") -> "навык " + canonical.removePrefix("skill:")
+        canonical.startsWith("learned:") -> canonical.removePrefix("learned:")
+        else -> IntentModel.fill(canonical, phrase) ?: canonical
+    }
+
     private suspend fun offlineAnswer(prompt: String, reason: String? = null): String {
+        // Чаще уточнять: без интернета сначала спрашиваем, а не выполняем менее уверенную догадку
+        if (PromptStore.clarifyLevel(context) == "often") askGuess(prompt, offline = true)?.let { return it }
         understood(prompt, relaxed = true)?.let { return it }
         val hits = withContext(Dispatchers.IO) { OfflineBrain.search(context, prompt) }
         if (hits.isNotEmpty() && hits.first().score >= 1.5) return "Из базы знаний (без интернета):\n" + KnowledgeRank.answer(hits)
@@ -313,6 +381,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 put(JSONObject().put("role", "system").put("content",
                     AssistantPrompt.VISUAL_NOTE + if (visualLevel == "often") " " + AssistantPrompt.VISUAL_OFTEN else ""))
             }
+            put(JSONObject().put("role", "system").put("content", PromptStore.clarifyNote(PromptStore.clarifyLevel(context))))
             if (AssistantPrompt.wantsBoard(prompt) && PromptStore.builtInEnabled(context, PromptStore.BOARD)) put(JSONObject().put("role", "system").put("content", AssistantPrompt.BOARD_NOTE))
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }

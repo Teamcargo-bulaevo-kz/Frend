@@ -95,31 +95,91 @@ object ScreenAgent {
         return File(root, "Сценарии").apply { mkdirs() }
     }
 
-    data class Saved(val name: String, val goal: String, val steps: List<AgentScript.Step>, val file: File)
+    data class Saved(val name: String, val goal: String, val steps: List<AgentScript.Step>, val file: File, val triggers: List<String> = emptyList())
 
-    fun scripts(context: Context): List<Saved> = dir(context).listFiles { f -> f.extension.equals("json", true) }.orEmpty().mapNotNull { f ->
-        try {
-            val o = JSONObject(f.readText())
-            Saved(o.optString("name", f.nameWithoutExtension), o.optString("goal"), AgentScript.parseSteps(o.optJSONArray("steps"), 0), f)
-        } catch (_: Exception) { null }
-    }.sortedBy { it.name.lowercase() }
+    /** Встроенные сценарии досеваются при обновлении; удалённые не возвращаются. */
+    private fun seed(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val seeded = prefs.getStringSet("scenarios_seeded_names", emptySet())!!.toMutableSet()
+        val text = try { context.assets.open("brain/scenarios.json").bufferedReader().use { it.readText() } } catch (_: Exception) { return }
+        val arr = try { JSONArray(text) } catch (_: Exception) { return }
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name"); if (name.isBlank() || name in seeded) continue
+            val f = File(dir(context), Skill.fileName(name))
+            if (!f.exists()) f.writeText(o.toString(2))
+            seeded += name; changed = true
+        }
+        if (changed) prefs.edit().putStringSet("scenarios_seeded_names", seeded).apply()
+    }
 
-    fun saveScript(context: Context, name: String, goal: String, steps: List<AgentScript.Step>): String {
+    @Volatile private var seededOnce = false
+
+    @Volatile private var cache: List<Saved>? = null
+
+    fun scripts(context: Context): List<Saved> {
+        cache?.let { return it }
+        if (!seededOnce) { seededOnce = true; try { seed(context) } catch (_: Exception) {} }
+        return dir(context).listFiles { f -> f.extension.equals("json", true) }.orEmpty().mapNotNull { f ->
+            try {
+                val o = JSONObject(f.readText())
+                val triggers = o.optJSONArray("triggers")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
+                Saved(o.optString("name", f.nameWithoutExtension), o.optString("goal"), AgentScript.parseSteps(o.optJSONArray("steps"), 0), f, triggers)
+            } catch (_: Exception) { null }
+        }.sortedBy { it.name.lowercase() }.also { cache = it }
+    }
+
+    fun saveScript(context: Context, name: String, goal: String, steps: List<AgentScript.Step>, triggers: List<String> = listOf(name)): String {
         if (steps.isEmpty()) return "Пока нечего сохранять: сначала попроси что-нибудь сделать на экране."
         val clean = name.trim().ifBlank { goal.take(30) }
         val f = File(dir(context), Skill.fileName(clean))
-        f.writeText(JSONObject().put("name", clean).put("goal", goal).put("steps", AgentScript.toJson(steps)).toString(2))
-        return "Сохранил сценарий «$clean» (${steps.size} шагов). Запуск: «запусти сценарий $clean». Файл — Assistant/Сценарии."
+        val trig = (triggers + clean).map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
+        cache = null
+        f.writeText(JSONObject().put("name", clean).put("goal", goal).put("triggers", JSONArray(trig)).put("steps", AgentScript.toJson(steps)).toString(2))
+        return "Сохранил сценарий «$clean» (${steps.size} шагов). Запуск: «$clean» или «запусти сценарий $clean». Файл — Assistant/Сценарии."
+    }
+
+    /** Сценарий, чья фраза запуска совпала с просьбой (с подстановкой слов на места {x}). */
+    fun matchScript(context: Context, phrase: String): Pair<Saved, Map<String, String>>? {
+        for (sc in scripts(context)) for (tr in sc.triggers + sc.name) {
+            AgentScript.matchTrigger(tr, phrase)?.let { return sc to it }
+        }
+        return null
     }
 
     fun deleteScript(context: Context, name: String): Boolean =
-        scripts(context).firstOrNull { it.name.equals(name, true) }?.file?.delete() == true
+        (scripts(context).firstOrNull { it.name.equals(name, true) }?.file?.delete() == true).also { cache = null }
 
     /** Команды про сценарии: сохранить, запустить, список, удалить. null — не про сценарии. */
     suspend fun manage(context: Context, prompt: String): String? {
         val t = TextMatch.normalize(prompt)
         Regex("^(включи|выключи|отключи|запусти|останови) (режим )?(управлени\\p{L}* экраном|агента?)$").find(t)?.let { m ->
             return setMode(context, m.groupValues[1] == "включи" || m.groupValues[1] == "запусти")
+        }
+        // Обучение показом: «запиши сценарий почта», «смотри и запоминай», … «готово»
+        if (ScreenRecorder.recording) {
+            Regex("^(готово|стоп запись|закончи запись|останови запись|сохрани запись|хватит записывать|запись готова)( назови (.+))?$").find(t)?.let { m ->
+                return ScreenRecorder.finish(context, m.groupValues[3].ifBlank { null })
+            }
+            if (t == "отмени запись") { ScreenRecorder.cancel(); return "Запись отменена." }
+        }
+        // Обучение словами: «научись проверять почту: открой хром, открой сайт mail.ru, нажми „Войти“»
+        teachByWords(prompt)?.let { (name, steps) ->
+            if (steps.isEmpty()) return "Не понял шаги. Пример: «научись проверять почту: открой хром, открой сайт mail.ru, нажми войти»."
+            val saved = saveScript(context, name, name, steps, listOf(name))
+            val unknown = steps.count { it.action == "task" }
+            return saved + (if (unknown > 0) " $unknown шаг(а) сделаю по смыслу через управление экраном (нужен интернет)." else " Всё понятно — работает без интернета.") +
+                VisualSpec.block(VisualSpec.listJson("Сценарий «$name»", "steps", steps.map { Visual.Item(ScreenRecorder.describe(it)) }))
+        }
+        // Обучение показом (после «научись X: …» — там шаги сказаны словами)
+        Regex("^(запиши сценарий|начни запись сценария|начни запись|запиши мои действия|смотри и запоминай|научу тебя|покажу как|запомни мои действия)( (.+))?$").find(t)?.let { m ->
+            return ScreenRecorder.start(context, m.groupValues[3])
+        }
+        Regex("^переименуй сценарий (.+?) в (.+)$").find(t)?.let { m ->
+            val sc = scripts(context).firstOrNull { TextMatch.normalize(it.name) == m.groupValues[1].trim() } ?: return "Нет сценария «${m.groupValues[1]}»."
+            sc.file.delete(); cache = null
+            return saveScript(context, m.groupValues[2], sc.goal, sc.steps, sc.triggers.filter { it != sc.name.lowercase() } + m.groupValues[2])
         }
         Regex("^(сохрани|запомни) (это |как )?(как )?сценарий ?(.*)$").find(t)?.let { m ->
             return saveScript(context, m.groupValues[4], lastGoal, lastScript)
@@ -140,11 +200,15 @@ object ScreenAgent {
         Regex("^удали сценарий (.+)$").find(t)?.let { m ->
             return if (deleteScript(context, m.groupValues[1].trim())) "Удалил сценарий «${m.groupValues[1].trim()}»." else "Нет такого сценария."
         }
+        // Своя фраза запуска сценария: «проверь почту», «найди в ютубе котиков»
+        matchScript(context, prompt)?.let { (sc, values) -> return replay(context, sc, values) }
         return null
     }
 
+    fun teachByWords(prompt: String) = AgentScript.teach(prompt)
+
     /** Запуск сохранённого сценария без модели. */
-    suspend fun replay(context: Context, s: Saved): String {
+    suspend fun replay(context: Context, s: Saved, values: Map<String, String> = emptyMap()): String {
         val service = AssistantAccessibilityService.instance ?: return needService()
         stopRequested = false
         running = true
@@ -152,7 +216,7 @@ object ScreenAgent {
             leaveChat(service)
             bar("▶ Сценарий «${s.name}»")
             val r = Exec(context, service, s.goal, emptyList())
-            r.run(s.steps)
+            r.run(AgentScript.fill(s.steps, values))
             return when {
                 stopRequested -> "Остановил сценарий «${s.name}»."
                 r.failure != null -> "Сценарий «${s.name}» споткнулся: ${r.failure}. Скажи «на экране ${s.goal}» — сделаю с нуля."
@@ -187,14 +251,14 @@ object ScreenAgent {
             "8) Делай только то, что просили, без лишних нажатий. Если экран не меняется от твоих действий — попробуй другой способ или ask."
 
     /** Выполняет задачу. Возвращает итог для чата и голоса. */
-    suspend fun run(context: Context, goal: String): String {
+    suspend fun run(context: Context, goal: String, useSaved: Boolean = true): String {
         val service = AssistantAccessibilityService.instance ?: return needService()
         if (goal.isBlank()) return "Скажи, что сделать на экране."
         if (BuildConfig.GROQ_API_KEY.isBlank()) return "Для управления экраном нужен интернет-ассистент (ключ Groq)."
         val app = context.applicationContext
         Privacy.setScreenAllowed(app, true)
         // Сохранённый сценарий с таким же заданием — запускаем без модели
-        scripts(app).firstOrNull { TextMatch.normalize(it.goal) == TextMatch.normalize(goal) }?.let { return replay(app, it) }
+        if (useSaved) scripts(app).firstOrNull { TextMatch.normalize(it.goal) == TextMatch.normalize(goal) }?.let { return replay(app, it) }
         stopRequested = false
         running = true
         val client = GroqClient(BuildConfig.GROQ_API_KEY, app)
@@ -249,6 +313,13 @@ object ScreenAgent {
 
     private suspend fun bar(text: String) = withContext(Dispatchers.Main) { ScreenOverlay.showAgentBar(text.take(120)) }
 
+    /** Насколько агенту переспрашивать (настройка «Переспрашивать, если не уверен»). */
+    fun clarifyRule(level: String): String = when (level) {
+        "often" -> "9) Если не уверен, какой элемент или чат нужен, или в задаче не хватает данных (кому, что написать) — ask с вариантами, ничего не нажимая."
+        "never" -> "9) Не задавай вопросов без крайней нужды: выбирай самое вероятное и делай."
+        else -> "9) Если два варианта одинаково подходят (два чата «Максим», две похожие кнопки) — ask коротко с вариантами."
+    }
+
     /** Если открыт сам чат ассистента — уходим на рабочий стол: работать нужно с другими приложениями. */
     private suspend fun leaveChat(service: AssistantAccessibilityService) {
         if (AppState.foreground) {
@@ -277,7 +348,7 @@ object ScreenAgent {
                 else ""
             } else {
                 val messages = JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", SYSTEM))
+                    .put(JSONObject().put("role", "system").put("content", SYSTEM + " " + clarifyRule(PromptStore.clarifyLevel(s))))
                     .put(JSONObject().put("role", "user").put("content", user))
                 (client.sendConversation(messages, null, effort = "low", maxTokens = 900) as? GroqResult.FinalText)?.text.orEmpty()
             }
@@ -349,6 +420,24 @@ object ScreenAgent {
                     delay(1600)
                     log += "открыл ${st.text}"; if (record) recorded += st
                     if (r.startsWith("Не ")) { failure = r; return false }
+                }
+                "open_url" -> {
+                    val url = st.text.trim().let { if (it.startsWith("http")) it else "https://$it" }
+                    withContext(Dispatchers.Main) { PhoneActions.openBrowser(context, url, null) }
+                    delay(2500)
+                    log += "открыл сайт ${st.text}"; if (record) recorded += st
+                }
+                "enter" -> {
+                    val ok = withContext(Dispatchers.Main) { s.pressEnter() }
+                    if (!ok) { failure = "не получилось нажать «Ввод»"; return false }
+                    log += "ввод"; if (record) recorded += st
+                }
+                "task" -> {
+                    // подзадача словами — доделывает управление экраном (модель)
+                    val r = ScreenAgent.run(context, st.text, useSaved = false)
+                    log += "подзадача «${st.text.take(40)}»: ${r.take(60)}"
+                    if (record) recorded += st
+                    if (r.startsWith("Не ") || r.startsWith("Остановил") || r.startsWith("Нужна")) { failure = r; return false }
                 }
                 "wait" -> { sleep(st.sec.coerceAtLeast(0.3)); if (record) recorded += st }
                 "wait_for" -> {

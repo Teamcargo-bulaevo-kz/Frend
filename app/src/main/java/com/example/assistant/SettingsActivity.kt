@@ -126,6 +126,12 @@ class SettingsActivity : AppCompatActivity() {
         }
         addSwitch("Отправлять запланированные сообщения сами", "«Через 5 минут напиши…» — «Отправить» нажмётся само", Prefs.autoSendScheduled(this)) { Prefs.setAutoSendScheduled(this, it) }
         addChoice("Подтверждение по расписанию", arrayOf("Выполнять сразу", "Спросить окном"), Prefs.scheduledConfirm(this), arrayOf("auto", "ask")) { Prefs.setScheduledConfirm(this, it) }
+        addChoice("Переспрашивать, если не уверен", arrayOf("Уточнять чаще", "Только когда не уверен", "Не переспрашивать (кроме необратимого)"),
+            PromptStore.clarifyLevel(this), arrayOf("often", "normal", "never")) { PromptStore.setClarifyLevel(this, it) }
+        addSeek("Уверенность понималки: выполнять сама от", PromptStore.intentConfidence(this), "%", 45, 80) { PromptStore.setIntentConfidence(this, it); OfflineBrain.invalidate() }
+        addAction("Сценарии и обучение", "Научить словами («открой хром, открой сайт…, нажми…») или показом — записью своих действий") {
+            startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2))
+        }
         addChoice("Наглядные ответы", arrayOf("Почти всегда", "В беседе и по просьбе", "Только когда прошу"),
             PromptStore.visualLevel(this), arrayOf("often", "normal", "rare")) { PromptStore.setVisualLevel(this, it) }
         addAction("Выдать все разрешения через Shizuku", "Одной кнопкой: файлы, контакты, спец. возможности, окна из фона (MIUI)") { grantAllViaShizuku() }
