@@ -201,6 +201,8 @@ class SettingsActivity : AppCompatActivity() {
         addSwitch("Каждую ночь на зарядке", "В 3:17, если телефон заряжается: разбор ошибок, варианты, понималка (без экрана, если телефон заблокирован)", NightTrainer.auto(this)) {
             NightTrainer.setAuto(this, it)
         }
+        addSwitch("Учиться на переформулировках", "Не понял, а ты сказал иначе и получилось — сам запомнит связку (видно в «Обучение → Ассоциации», «не то» сразу её убирает)",
+            prefs.getBoolean("learn_rephrase", true)) { prefs.edit().putBoolean("learn_rephrase", it).apply() }
         addAction("Правила, которые он вывел сам", "Посмотреть и удалить лишнее") {
             val rules = PromptStore.selfRules(this)
             if (rules.isEmpty()) Toast.makeText(this, "Пока правил нет — появятся после ночного обучения", Toast.LENGTH_LONG).show()

@@ -32,15 +32,18 @@ object Lessons {
 
     private val negativePhrases = listOf(
         "не то", "не так", "неправильно", "не правильно", "ты не понял", "ты меня не понял", "я не это", "не это имел", "не это просил",
-        "ошибся", "ты ошибся", "не туда", "не тот", "не та", "не те", "это не то", "плохо сделал", "не работает", "ничего не произошло",
+        "ошибся", "ты ошибся", "не туда", "не тот", "не та", "не те", "это не то", "плохо сделал", "ничего не произошло",
         "не получилось у тебя", "не отправил", "не отправилось", "не сработало"
     )
 
     /** «Не то», «неправильно», «ты не понял» — пользователь поправляет прошлый ответ. */
     fun isNegative(text: String): Boolean {
-        val t = TextMatch.normalize(text)
+        // Только когда поправка — вся фраза или её начало: «интернет не работает» и «включи не ту песню» — это не поправка
+        var t = TextMatch.normalize(text)
         if (t.split(' ').size > 7) return false
-        return negativePhrases.any { t == it || t.startsWith("$it ") || t.endsWith(" $it") || (it.length > 6 && t.contains(it)) }
+        if (t.startsWith("нет ")) t = t.removePrefix("нет ").trim()
+        if (t.startsWith("опять ")) t = t.removePrefix("опять ").trim()
+        return negativePhrases.any { t == it || t.startsWith("$it ") }
     }
 
     private val failStarts = listOf("не понял", "не получилось", "не удалось", "не нашёл", "не нашел", "не смог", "не могу", "ошибка",

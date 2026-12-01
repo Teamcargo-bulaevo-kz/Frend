@@ -22,6 +22,7 @@ object QuestionGuard {
     fun isQuestion(raw: String): Boolean {
         val t = TextMatch.normalize(raw)
         if (t.isBlank()) return false
+        if (isPoliteRequest(t)) return false
         val first = t.substringBefore(' ')
         if (first in imperative) return false
         if (raw.trim().endsWith("?")) return true
@@ -30,6 +31,19 @@ object QuestionGuard {
         val w = t.split(' ')
         return w.size <= 5 && w.any { it == "ли" } ||
             w.size <= 4 && w.last() in setOf("работает", "есть", "ловит", "включен", "включено", "выключен", "подключен", "тупит", "пропал", "пропало")
+    }
+
+    private val politeLead = setOf("можешь", "можете", "можно", "сможешь", "пожалуйста", "давай", "ты", "мне", "не", "мог", "могла", "могли", "бы", "ка",
+        "а", "и", "ну", "слушай", "плиз", "по-братски", "быстро", "срочно", "ли")
+    private val requestVerb = Regex("^(?:вкл|выкл|откл|подкл|переключ|вруб|выруб|сдела|постав|откр|запуст|убав|прибав|увелич|уменьш|верн|убер|настр|актив|деактив)")
+
+    /** «Можешь включить вайфай?», «пожалуйста выключи блютуз», «ты не мог бы убавить звук» — это просьба, хоть и с вопросом. */
+    fun isPoliteRequest(normalized: String): Boolean {
+        val w = normalized.split(' ').filter { it.isNotBlank() }
+        val i = w.indexOfFirst { it !in politeLead }
+        if (i <= 0) return false            // нет вежливого начала — решает обычная логика
+        if (w.take(i).none { it in setOf("можешь", "можете", "можно", "сможешь", "пожалуйста", "давай", "мог", "могла", "могли", "плиз") }) return false
+        return requestVerb.containsMatchIn(w[i])
     }
 
     /** Действия, которые меняют телефон: на вопрос их не выполняем. */

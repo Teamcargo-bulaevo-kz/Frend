@@ -210,7 +210,7 @@ class ScenarioEditorActivity : KitActivity() {
         if (clean.size < steps.size) toast("Пропущено неполных шагов: ${steps.size - clean.size}")
         if (originalName.isNotBlank() && !originalName.equals(name, true)) ScreenAgent.deleteScript(this, originalName)
         ScreenAgent.saveScript(this, name, goal.ifBlank { name }, clean, PromptStore.splitTriggers(triggers) + name, expanded = expanded, auto = false,
-            reason = "правка в редакторе", note = note.ifBlank { null })
+            reason = ScreenAgent.EDITOR_REASON, note = note.ifBlank { null })
         originalName = name
         return true
     }

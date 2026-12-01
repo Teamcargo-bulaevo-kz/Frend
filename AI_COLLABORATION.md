@@ -445,3 +445,10 @@ This file is the persistent handoff point for every work session on this reposit
 - `Associations` (ассоциации.json): command/scenario/answer/app, места {x}, голосом, предложения модели (`parseSuggestions`), примеры для понималки (`assoc:`); редактор выученных фраз понималки (`OfflineBrain.userExamples/setUserExamples`).
 - UI: `LearningActivity` (Задачи/Ассоциации/Мысли), `ScenarioEditorActivity` (дерево шагов, словами — `AgentScript.toWords`, JSON, история), плитка меню, раздел настроек, команды в features.tsv.
 Тесты: `ThoughtfulLearningTest`. Проверено: CI 46677565483 зелёный. На телефоне НЕ проверялось.
+
+## 2026-12-01 — Claude: ревью 1.56, исправления, объяснение решений, учёба на переформулировках (1.57)
+Владелец: «Проверь, продумай, придумай, доработай, проверь».
+- Ошибки: `Lessons.isNegative` — убраны «не работает» и совпадение по концу/середине фразы (только целиком или начало, допускается «нет»/«опять» впереди). `QuestionGuard.isPoliteRequest` — «можешь/можно/пожалуйста/давай/не мог бы + глагол действия» — просьба. `VoiceGate` фон — 30-й процентиль за 150 кадров вместо медианы за 100. `ScreenAgent.saveScript` с причиной `EDITOR_REASON` ставит `edited`, `upgradeBuiltin` такие файлы не трогает.
+- `Decisions`: путь решения (`because(route, detail)` в ветках `handleInner`, имена инструментов из `execute`), `explain`, канон «почему ты так сделал» → `explain_last` (вариант убран из «покажи свои мысли»).
+- `Decisions.rephraseWorthy` + `AssistantRepository.learnFromRephrase`: авто-ассоциация «прошлые слова → новые» (auto=true) при неудаче/«не то», конкретном пути, ≤3 мин, общей значимой основе слова (без глаголов-команд); «не то» сразу после — удаляет (`lastAutoAssoc`). Настройка `learn_rephrase`.
+Тесты: `ReviewFixesTest`. На телефоне НЕ проверялось.

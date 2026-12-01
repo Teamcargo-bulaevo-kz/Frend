@@ -134,12 +134,16 @@ object ScreenAgent {
     /** Версия встроенных сценариев: 2 — ролики досматриваются (wait_video). */
     const val BUILTIN_VERSION = 2
 
+    /** Причина сохранения из редактора: такой сценарий помечается «edited» и не обновляется встроенным. */
+    const val EDITOR_REASON = "правка в редакторе"
+
     /** Обновить шаги встроенного сценария, сохранив фразы (и придуманные варианты). Файл удалён — не возвращаем. */
     fun upgradeBuiltin(context: Context, fresh: JSONObject) {
         val f = File(dir(context), Skill.fileName(fresh.optString("name")))
         if (!f.exists()) return
         try {
             val old = JSONObject(f.readText())
+            if (old.optBoolean("edited")) return   // ты правил шаги в редакторе — твоя версия главнее
             val triggers = LinkedHashSet<String>()
             listOf(old.optJSONArray("triggers"), fresh.optJSONArray("triggers")).forEach { a -> if (a != null) for (i in 0 until a.length()) triggers += a.optString(i) }
             old.put("steps", fresh.optJSONArray("steps")).put("triggers", JSONArray(triggers.toList()))
@@ -188,6 +192,8 @@ object ScreenAgent {
         }
         o.put("name", clean).put("goal", goal).put("triggers", JSONArray(trig)).put("steps", newSteps).put("expanded", expanded).put("auto", auto)
         if (!note.isNullOrBlank()) o.put("note", note.take(600))
+        // Правленое руками обновление встроенных сценариев не перезаписывает
+        if (reason == EDITOR_REASON) o.put("edited", true)
         f.writeText(o.toString(2))
         OfflineBrain.invalidate() // фразы сценариев — тоже примеры для понималки
         return "Сохранил сценарий «$clean» (${steps.size} шагов). Запуск: «$clean» или «запусти сценарий $clean». Файл — Assistant/Сценарии."

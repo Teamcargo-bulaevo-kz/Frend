@@ -29,6 +29,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         class Guess(val canonical: String, val phrase: String, val at: Long)
         @Volatile var pendingGuess: Guess? = null
 
+        /** Ассоциация, которую ассистент запомнил сам на прошлой реплике: «не то» сразу после — убираем. */
+        @Volatile var lastAutoAssoc: String? = null
+
         /** Ждёт ли ассистент ответа «да/нет» (для голосового режима: слушать без слова активации). */
         fun hasPendingConfirmation(): Boolean =
             pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
@@ -76,6 +79,14 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     /** Текущий запрос пользователя: нужен функциям, которые отвечают на него сами (вопрос про экран). */
     private var currentPrompt = ""
 
+    /** Каким путём понята текущая просьба — для «почему ты так сделал» и учёбы по переформулировке. */
+    private var route = ""
+    private var routeDetail = ""
+    private val toolsUsed = ArrayList<String>()
+    private fun because(r: String, detail: String = "") { route = r; routeDetail = detail }
+
+    private var lastAssocId: String? = null
+
     suspend fun handle(prompt: String, fromVoice: Boolean = false): String {
         currentPrompt = prompt
         // Ответ на «Ты имел в виду …?»: да — делаем и запоминаем фразу, нет — просим сказать иначе
@@ -115,6 +126,13 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         }
         // «Не то», «неправильно» — урок на ночь, сразу просим сказать иначе
         if (Lessons.isNegative(prompt)) {
+            // Сам запомнил связку, а она сработала не так — убираем её сразу
+            val auto = lastAutoAssoc ?: Decisions.last?.takeIf { it.route == "assoc" && it.detail.endsWith("(сам)") }?.tools?.firstOrNull()
+            lastAutoAssoc = null
+            if (auto != null) Associations.byId(context, auto)?.takeIf { it.auto }?.let { a ->
+                Associations.remove(context, a.id)
+                return "Понял, не то — убрал связку «${a.phrases.firstOrNull().orEmpty()}» → «${a.value.take(60)}». Скажи по-другому."
+            }
             val history = ChatHistory.load(context)
             val prev = Lessons.previousRequest(history)
             if (prev != null) {
@@ -124,8 +142,15 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         }
         asks.clear()
         AutoSend.takeRequest()
+        route = ""; routeDetail = ""; toolsUsed.clear()
         var raw = handleInner(prompt, fromVoice)
-        if (Lessons.looksFailed(raw)) Lessons.add(context, "fail", prompt, raw)
+        val failed = Lessons.looksFailed(raw)
+        if (failed) Lessons.add(context, "fail", prompt, raw)
+        if (!(route == "feature" && routeDetail == "explain_last")) {
+            val assocId = if (route == "assoc") lastAssocId else null
+            Decisions.last = Decisions.Decision(prompt, route.ifBlank { "model" }, routeDetail, listOfNotNull(assocId) + toolsUsed, raw, System.currentTimeMillis())
+            lastAutoAssoc = learnFromRephrase(prompt, failed)
+        }
         // Чат мессенджера открыт с готовым текстом и автоотправка включена — нажимаем «Отправить» сами
         if (AutoSend.takeRequest()) {
             raw = if (AutoSend.press()) raw.replace(Regex("\\s*Нажми «Отправить»\\.?"), "").trimEnd('.', ' ') + ". Отправил ✓"
@@ -140,15 +165,44 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         return answer
     }
 
+    /**
+     * Прошлая просьба не удалась (или ты сказал «не то»), а эта, сказанная иначе, сработала — запоминаем связку
+     * «старые слова → новые». Возвращает id новой ассоциации (чтобы «не то» сразу после её убрало).
+     */
+    private fun learnFromRephrase(prompt: String, failed: Boolean): String? {
+        if (!context.getSharedPreferences("assistant_prefs", Context.MODE_PRIVATE).getBoolean("learn_rephrase", true)) return null
+        return try {
+            val history = ChatHistory.load(context)
+            // История ещё без текущей реплики пользователя или уже с ней — берём реплики до неё
+            val msgs = if (history.lastOrNull()?.role == "user" && history.last().text.trim() == prompt.trim()) history.dropLast(1) else history
+            val users = msgs.filter { it.role == "user" }
+            if (users.isEmpty()) return null
+            var negativeBetween = false
+            var prevIdx = users.lastIndex
+            if (Lessons.isNegative(users[prevIdx].text)) { negativeBetween = true; prevIdx-- }
+            if (prevIdx < 0) return null
+            val prev = users[prevIdx]
+            val prevText = prev.text.removePrefix("⏰ ").trim()
+            val prevAnswer = msgs.dropWhile { it !== prev }.drop(1).firstOrNull { it.role == "assistant" }?.text.orEmpty()
+            if (!Decisions.rephraseWorthy(prevText, Lessons.looksFailed(prevAnswer), negativeBetween, prompt, route, failed,
+                    System.currentTimeMillis() - prev.timestamp)) return null
+            if (Associations.match(context, prevText) != null) return null
+            val a = Associations.add(context, prevText, "command", prompt.trim(), "сам: после неудачи ты сказал иначе — и получилось", auto = true)
+            ListenLog.add(context, "учёба", "«$prevText» → «${prompt.trim()}» (переформулировка)")
+            a.id
+        } catch (_: Exception) { null }
+    }
+
     private suspend fun handleInner(prompt: String, fromVoice: Boolean): String {
         val normalized = normalize(prompt)
 
         // «Через 5 минут напиши Максиму…», «в 23:00 выключи Wi-Fi»: откладываем команду, а не выполняем сейчас
         if (AppSettings.featureOn(context, "schedule_command")) {
             ScheduledCommands.manage(prompt)?.let { (action, query) ->
+                because("schedule")
                 return if (action == "cancel") ScheduledCommands.cancel(context, query) else ScheduledCommands.list(context)
             }
-            ScheduledCommands.parse(prompt)?.let { return ScheduledCommands.add(context, it.command, it.at, it.daily) }
+            ScheduledCommands.parse(prompt)?.let { because("schedule", "«${it.command}»"); return ScheduledCommands.add(context, it.command, it.at, it.daily) }
         }
 
         // Идёт управление экраном (лента роликов): «дальше» — следующий ролик сразу, «стоп» — закончить
@@ -160,24 +214,34 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             if (t in setOf("стоп", "хватит", "остановись", "прекрати", "хватит листать", "стоп лента")) { ScreenAgent.stop(); return "Остановил." }
         }
         // Команды новых функций: режим управления, запись, экраны приложения, уточнения
-        FeatureCommands.parse(prompt)?.let { return runFeature(it) }
+        FeatureCommands.parse(prompt)?.let { because("feature", it); return runFeature(it) }
         // Команда своего приложения (Frend Connect) своей фразой — сразу, без модели и интернета
         try { FrendConnect.match(context, prompt) } catch (_: Exception) { null }?.let { (t, c, args) ->
+            because("connect", "${t.label} → ${c.command}")
             return FrendConnect.call(context, t.pkg, c.command, args)
         }
         // Твои ассоциации: «мой джем» → сценарий, «я дома» → команда, «как там мама» → ответ
-        try { Associations.match(context, prompt) } catch (_: Exception) { null }?.let { (a, values) -> runAssociation(a, values)?.let { return it } }
+        try { Associations.match(context, prompt) } catch (_: Exception) { null }?.let { (a, values) ->
+            runAssociation(a, values)?.let {
+                because("assoc", "«${a.phrases.firstOrNull().orEmpty()}» → «${a.value.take(60)}»" + if (a.auto) " (сам)" else "")
+                lastAssocId = a.id
+                return it
+            }
+        }
         // «Свяжи „мой джем“ с „включи …“» — новая ассоциация голосом
         Associations.parseVoice(prompt)?.let { (phrase, meaning) ->
             Associations.add(context, phrase, "command", meaning, "голосом")
+            because("assoc_new")
             return "Запомнил: «$phrase» — это «$meaning». Посмотреть и поправить — «Обучение → Ассоциации»."
         }
         // «Научись включать мой джем» — задача на обучение
         LearningGoals.parseLearn(prompt)?.let { goal ->
             LearningGoals.add(context, goal)
+            because("goal")
             return "Поставил себе задачу: «$goal». Разберусь сам — ночью или сейчас, если скажешь «учись сейчас». Задачи — «Обучение → Задачи»."
         }
         AppCommands.parse(prompt)?.let { (action, arg) ->
+            because("apps", action)
             return when (action) {
                 "github_owner" -> { GitHubApps.setAccount(context, arg, GitHubApps.token(context)); GitHubApps.sync(context) }
                 "protect" -> ScreenActions.findApp(context, arg)?.let { (l, p) -> AppCatalog.setProtected(context, p, true); "«$l» теперь защищено: не управляю и не записываю." } ?: "Не нашёл «$arg»."
@@ -186,21 +250,26 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             }
         }
         // Управление экраном: сценарии, «на экране …», режим агента
-        ScreenAgent.manage(context, prompt)?.let { return it }
-        ScreenAgent.explicitGoal(prompt)?.let { return ScreenAgent.run(context, it) }
+        ScreenAgent.manage(context, prompt)?.let { because("scenario"); return it }
+        ScreenAgent.explicitGoal(prompt)?.let { because("agent", "«$it»"); return ScreenAgent.run(context, it) }
         val local = LocalCommands.parse(prompt)
-        if (ScreenAgent.shouldHandle(context, prompt, local != null)) return ScreenAgent.run(context, prompt)
+        if (ScreenAgent.shouldHandle(context, prompt, local != null)) {
+            because("agent", if (ScreenAgent.mode(context)) "включён режим «Управление экраном»" else "похоже на действие в приложении")
+            return ScreenAgent.run(context, prompt)
+        }
 
         // Уровень 1: правила
         local?.let { command ->
-            runLocal(command)?.let { return it }
+            runLocal(command)?.let { because("rules", command.name); return it }
         }
         // Вопрос о состоянии («что с интернетом?», «работает ли вайфай») — отвечаем состоянием, ничего не переключая
         if (QuestionGuard.isQuestion(prompt)) QuestionGuard.statusTopic(prompt)?.let { topic ->
+            because("question", topic)
             return withContext(Dispatchers.IO) { DeviceActions.report(context, topic) }
         }
         // «Живой экран»: вопрос о том, что видно, — сразу со снимком экрана модели со зрением
         if (ScreenAssist.live(context) && ScreenAssist.aboutScreen(prompt)) {
+            because("screen")
             val answer = ScreenAssist.ask(context, prompt)
             withContext(Dispatchers.Main) { ScreenOverlay.showCard("Про экран", VisualSpec.plain(answer)) }
             return answer
@@ -208,18 +277,20 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // «Включи Imagine Dragons»: если такое есть в музыке телефона, модель не нужна
         LocalCommands.musicCandidate(prompt)?.let { query ->
             val known = withContext(Dispatchers.IO) { MusicLibrary.index(context).search(query, 1).isNotEmpty() }
+            if (known) because("music", "«$query»")
             if (known) return execute("play_music", JSONObject().put("query", query).put("shuffle", false))
         }
         // Уровень 1: фразы, шаблоны и связки, которым ассистент уже научился (у модели или у пользователя)
-        runLearned(normalized)?.let { return it }
+        runLearned(normalized)?.let { because("learned"); return it }
         // Навыки: «я дома», «доброе утро» и свои
-        withContext(Dispatchers.IO) { OfflineBrain.skillFor(context, prompt) }?.let { return runSkill(it) }
+        withContext(Dispatchers.IO) { OfflineBrain.skillFor(context, prompt) }?.let { because("skill"); return runSkill(it) }
         // Понималка: команда своими словами («вырубай инет» → «отключи мобильный интернет»), без модели
         understood(prompt, relaxed = false)?.let { return it }
         // Не уверен — переспросить (когда без модели, или когда просили уточнять чаще)
-        askGuess(prompt, offline = OfflineBrain.mode(context) == "offline" || BuildConfig.GROQ_API_KEY.isBlank())?.let { return it }
+        askGuess(prompt, offline = OfflineBrain.mode(context) == "offline" || BuildConfig.GROQ_API_KEY.isBlank())?.let { because("guess"); return it }
 
-        if (OfflineBrain.mode(context) == "offline") return offlineAnswer(prompt)
+        if (OfflineBrain.mode(context) == "offline") { because("offline"); return offlineAnswer(prompt) }
+        because("model")
         return try {
             val answer = try {
                 askModel(prompt, normalized, fromVoice)
@@ -260,6 +331,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // На вопрос понималка не переключает ничего: «что с интернетом» ≠ «включи интернет»
         if (QuestionGuard.isQuestion(prompt) && QuestionGuard.changingCanonical(match.canonical)) return null
         ListenLog.add(context, "понималка", "«$prompt» → «${match.canonical}» (${"%.2f".format(match.score)})")
+        because("understood", "${match.canonical}|${match.score}")
         return resolveCanonical(match.canonical, prompt)
     }
 
@@ -307,6 +379,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return if (PhoneActions.launch(context, i)) "Открываю: $title" else "Не получилось открыть «$title»"
         }
         return when (key) {
+            "explain_last" -> { because("feature", "explain_last"); Decisions.explain(Decisions.last) }
             "night_start" -> NightTrainer.start(context)
             "goals_list" -> LearningGoals.listText(context)
             "goals_practice" -> {
@@ -738,6 +811,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             val topic = QuestionGuard.statusTopic(currentPrompt) ?: "toggles"
             return "Ты спросил — ничего не переключаю. " + withContext(Dispatchers.IO) { DeviceActions.report(context, topic) }
         }
+        toolsUsed += name
         val result = executeRaw(name, a, confirmed)
         if (Confirm.isAsk(result)) {
             asks.add(PendingAction(name, a))
