@@ -34,7 +34,8 @@ object FeatureCommands {
         "открой обучение" to "open_learning",
         "покажи свои мысли" to "open_thoughts",
         "мои ассоциации" to "open_associations",
-        "почему ты так сделал" to "explain_last"
+        "почему ты так сделал" to "explain_last",
+        "открой схемы алгоритмов" to "open_flows"
     )
 
     val canonicals: Set<String> get() = canon.keys

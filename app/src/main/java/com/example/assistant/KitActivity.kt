@@ -38,6 +38,9 @@ abstract class KitActivity : AppCompatActivity() {
 
     abstract val screenTitle: String
 
+    /** false — экран без прокрутки (холст схемы сам двигается пальцем). */
+    open val scrollable = true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
@@ -62,10 +65,15 @@ abstract class KitActivity : AppCompatActivity() {
         headerActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         header.addView(headerActions)
         root.addView(header)
-        val scroll = ScrollView(this).apply { clipToPadding = false; isFillViewport = true }
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(2), dp(14), dp(28)) }
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (scrollable) {
+            val scroll = ScrollView(this).apply { clipToPadding = false; isFillViewport = true }
+            scroll.addView(content)
+            root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            content.setPadding(0, 0, 0, 0)
+            root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
         setContentView(root)
         build()
     }

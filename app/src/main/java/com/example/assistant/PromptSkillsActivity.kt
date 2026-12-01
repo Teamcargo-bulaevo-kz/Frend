@@ -23,12 +23,16 @@ class PromptSkillsActivity : KitActivity() {
     override val screenTitle = "Промпт и навыки"
 
     private var tab = -1
+    private var resumedOnce = false
+
+    /** Вернулись из редактора-схемы — показываем свежие сценарии и навыки. */
+    override fun onResume() { super.onResume(); if (resumedOnce && (tab == 1 || tab == 2)) rebuild(); resumedOnce = true }
 
     override fun build() {
         if (tab < 0) tab = intent.getIntExtra("tab", 0).coerceIn(0, 3)
         headerActions.removeAllViews()
         headerButton("+", "Добавить") {
-            when (tab) { 1 -> editSkill(null); 0 -> editInstruction(null); 2 -> teachScenario(); else -> toast("Выученное пополняется само") }
+            when (tab) { 1 -> startActivity(FlowEditorActivity.skill(this, null)); 0 -> editInstruction(null); 2 -> startActivity(FlowEditorActivity.scenario(this, null)); else -> toast("Выученное пополняется само") }
         }
         val tabs = MaterialButtonToggleGroup(this).apply { isSingleSelection = true; isSelectionRequired = true }
         listOf("Промпт", "Навыки", "Сценарии", "Выученное").forEachIndexed { i, t ->
@@ -123,11 +127,13 @@ class PromptSkillsActivity : KitActivity() {
                 fun small(t: String, a: () -> Unit) = actions.addView(MaterialButton(this@PromptSkillsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                     text = t; isAllCaps = false; textSize = 13.5f; setOnClickListener { a() }
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+                small("🔀 Схема") { startActivity(FlowEditorActivity.skill(this@PromptSkillsActivity, s.name)) }
                 small("Изменить") { editSkill(s) }
                 small("Запустить") { run(s.triggers.firstOrNull() ?: s.name) }
                 small("Удалить") { confirm("Удалить навык «${s.name}»?") { OfflineBrain.deleteSkill(applicationContext, s.name); rebuild() } }
                 c.addView(actions)
             }
+            button("🔀 Новый навык схемой") { startActivity(FlowEditorActivity.skill(this@PromptSkillsActivity, null)) }
             button("Создать навык по описанию (ИИ)") {
                 startActivity(Intent(this@PromptSkillsActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(MainActivity.EXTRA_PREFILL, "Создай навык: ")); finish()
@@ -160,6 +166,7 @@ class PromptSkillsActivity : KitActivity() {
                 if (ScreenRecorder.recording) moveTaskToBack(true)
             }
         }
+        button("🔀 Нарисовать схемой: блоки, стрелки, ветки") { startActivity(FlowEditorActivity.scenario(this, null)) }
         button("✍ Научить словами: открой хром, открой сайт…, нажми…") { teachScenario() }
         val list = ScreenAgent.scripts(this)
         if (list.isEmpty()) { empty("Сценариев пока нет."); return }
@@ -181,7 +188,7 @@ class PromptSkillsActivity : KitActivity() {
                     rebuild()
                 }
             }
-            small("✏ Изменить") { startActivity(Intent(this, ScenarioEditorActivity::class.java).putExtra("name", sc.name)) }
+            small("🔀 Схема") { startActivity(FlowEditorActivity.scenario(this, sc.name)) }
             small("Удалить") { confirm("Удалить сценарий «${sc.name}»?") { ScreenAgent.deleteScript(this, sc.name); rebuild() } }
             c.addView(actions)
         }

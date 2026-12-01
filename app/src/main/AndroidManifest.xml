@@ -101,6 +101,7 @@
             android:taskAffinity="com.example.assistant.scheduled"
             android:label="Запланированное" />
         <activity android:name=".LearningActivity" android:exported="false" android:label="Обучение" />
+        <activity android:name=".FlowEditorActivity" android:exported="false" android:label="Схема алгоритма" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ScenarioEditorActivity" android:exported="false" android:label="Редактор сценария" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".AppsActivity" android:exported="false" android:label="Приложения" />
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />

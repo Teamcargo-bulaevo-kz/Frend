@@ -47,6 +47,7 @@ class HubActivity : KitActivity() {
             Tile("🎓", "Обучение: задачи, ассоциации, мысли") { open(LearningActivity::class.java) },
             Tile("🌙", "Ночное обучение") { run("начни ночное обучение") },
             Tile("📲", "Приложения и интеграции") { open(AppsActivity::class.java) },
+            Tile("🔀", "Схемы алгоритмов") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
             Tile("📜", "Сценарии и обучение") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
             Tile("⏺", "Записать показом") { run("запиши сценарий") }
         ))

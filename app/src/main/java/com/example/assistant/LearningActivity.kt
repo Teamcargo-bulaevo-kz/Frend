@@ -71,7 +71,7 @@ class LearningActivity : KitActivity() {
             when (items[i]) {
                 "Изменить" -> { val f = field("Задача", g.text); formDialog("Задача", listOf(f)) { (t) -> LearningGoals.update(this, g.copy(text = t, status = "new", attempts = 0)); rebuild() } }
                 "Учиться снова" -> { LearningGoals.update(this, g.copy(status = "new", attempts = 0)); chat("учись сейчас") }
-                "Открыть сценарий в редакторе" -> startActivity(Intent(this, ScenarioEditorActivity::class.java).putExtra("name", g.scenario))
+                "Открыть сценарий в редакторе" -> startActivity(FlowEditorActivity.scenario(this, g.scenario))
                 "Удалить" -> confirm("Удалить задачу «${g.text}»?") { LearningGoals.remove(this, g.id); rebuild() }
             }
         }.show()
@@ -86,7 +86,7 @@ class LearningActivity : KitActivity() {
         if (own.isEmpty()) content.addView(label("Своих ассоциаций пока нет — нажми «+».", 13.5f, dim = true).apply { setPadding(dp(4), dp(4), 0, dp(4)) })
         own.forEach { a ->
             row(if (a.auto) "✨" else "🔗", a.phrases.joinToString(" · "), "${Associations.kinds[a.kind] ?: a.kind}: ${a.value}" + if (a.note.isNotBlank()) "\n${a.note}" else "",
-                onLong = { confirm("Удалить ассоциацию?") { Associations.remove(this, a.id); rebuild() } }) { editAssoc(a) }
+                onLong = { assocMenu(a) }) { editAssoc(a) }
         }
         section("Что понималка выучила сама", "Фразы, которые ассистент понял по твоим «да», ночью и из придуманных вариантов: фраза → команда. Нажми — поправь список фраз (пусто — удалить).")
         ui.launch {
@@ -97,6 +97,20 @@ class LearningActivity : KitActivity() {
             }
         }
     }
+
+    private fun assocMenu(a: Associations.Assoc) {
+        val items = arrayOf("🔀 Открыть схемой", "Изменить", "Удалить")
+        AlertDialog.Builder(this).setItems(items) { _, i ->
+            when (i) {
+                0 -> startActivity(FlowEditorActivity.assoc(this, a.id))
+                1 -> editAssoc(a)
+                else -> confirm("Удалить ассоциацию?") { Associations.remove(this, a.id); rebuild() }
+            }
+        }.show()
+    }
+
+    override fun onResume() { super.onResume(); if (resumedOnce) rebuild(); resumedOnce = true }
+    private var resumedOnce = false
 
     private fun editAssoc(a: Associations.Assoc?) {
         val phrases = field("Фразы через запятую: мой джем, включи джем", a?.phrases?.joinToString(", ").orEmpty())
@@ -163,7 +177,7 @@ class LearningActivity : KitActivity() {
         val b = AlertDialog.Builder(this).setTitle(r.goal.take(60)).setView(android.widget.ScrollView(this).apply { addView(tv) }).setPositiveButton("Закрыть", null)
         val steps = try { AgentScript.parseSteps(org.json.JSONArray(r.script.ifBlank { "[]" }), 0) } catch (_: Exception) { emptyList() }
         if (steps.isNotEmpty()) b.setNeutralButton("Сценарий из этого") { _, _ ->
-            startActivity(Intent(this, ScenarioEditorActivity::class.java).putExtra("goal", r.goal).putExtra("steps", AgentScript.toJson(steps).toString()))
+            startActivity(FlowEditorActivity.scenario(this, null).putExtra("goal", r.goal).putExtra("steps", AgentScript.toJson(steps).toString()))
         }
         b.show()
     }

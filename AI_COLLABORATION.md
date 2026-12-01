@@ -452,3 +452,11 @@ This file is the persistent handoff point for every work session on this reposit
 - `Decisions`: путь решения (`because(route, detail)` в ветках `handleInner`, имена инструментов из `execute`), `explain`, канон «почему ты так сделал» → `explain_last` (вариант убран из «покажи свои мысли»).
 - `Decisions.rephraseWorthy` + `AssistantRepository.learnFromRephrase`: авто-ассоциация «прошлые слова → новые» (auto=true) при неудаче/«не то», конкретном пути, ≤3 мин, общей значимой основе слова (без глаголов-команд); «не то» сразу после — удаляет (`lastAutoAssoc`). Настройка `learn_rephrase`.
 Тесты: `ReviewFixesTest`. На телефоне НЕ проверялось.
+
+## 2026-12-01 — Claude: визуальный редактор-схема (1.58)
+Владелец: «хочу редактировать его алгоритмы и навыки через спец. редактор, где ветка алгоритмов со стрелочками, а не сырой код».
+- `FlowModel.kt`: `FlowStep` (изменяемый шаг, from/toStep, deepCopy), `FlowOps` (move с запретом внутрь себя и глубже 3, wrapRepeat/wrapIf/unwrap, problems), `FlowLayout` (раскладка: цепочка сверху вниз, ромб if_text с колонками да/нет и слиянием, рамка repeat с петлёй, «+» на каждой стрелке; единицы dp), `FlowAdapters` (навык ⇄ say/command/scenario, ассоциация ⇄ одно действие).
+- `FlowCanvasView`: рисование (цвет по группе действий), пан/зум, тап, long-press drag на «+», меню.
+- `FlowEditorActivity` (kind scenario|skill|assoc): палитра, формы по действию, отмена, ИИ-правка (Groq → steps+explain), словами/JSON/история, сохранение (сценарий — `EDITOR_REASON`), проверка. `KitActivity.scrollable`.
+- Точки входа: Меню, Промпт и навыки (сценарии/навыки), Обучение (ассоциации, мысли, задачи), команда `open_flows`. `runSkill`: шаги через `handleInner` (глубина ≤2).
+Тесты: `FlowEditorTest`. На телефоне НЕ проверялось.

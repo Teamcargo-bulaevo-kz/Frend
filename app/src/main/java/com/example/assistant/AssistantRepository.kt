@@ -389,6 +389,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             "open_learning" -> open(LearningActivity::class.java, "обучение") { it.putExtra("tab", 0) }
             "open_thoughts" -> open(LearningActivity::class.java, "мысли ассистента") { it.putExtra("tab", 2) }
             "open_associations" -> open(LearningActivity::class.java, "ассоциации") { it.putExtra("tab", 1) }
+            "open_flows" -> open(PromptSkillsActivity::class.java, "схемы алгоритмов") { it.putExtra("tab", 2) }
             "apps_learn_all" -> AppLearner.learnAll(context)
             "apps_github" -> GitHubApps.sync(context)
             "apps_list" -> appsAction("list", "")
@@ -448,6 +449,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         if (skill.answer.isNotBlank()) results += skill.answer
         for (step in skill.steps) {
             val n = normalize(step)
+            // Шаг навыка — как сказанная фраза: сценарии, ассоциации, приложения, правила (с защитой от зацикливания)
+            if (assocDepth < 2) { results += try { assocDepth++; handleInner(step, false) } finally { assocDepth-- }; continue }
             val r = LocalCommands.parse(step)?.let { runLocal(it) } ?: runLearned(n)
                 ?: understood(step, relaxed = false)
                 ?: if (OfflineBrain.mode(context) != "offline") try { askModel(step, n, false) } catch (e: Exception) { "«$step» — сейчас недоступно" } else "«$step» — без интернета не умею"
