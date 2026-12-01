@@ -6,7 +6,7 @@ import kotlin.math.sqrt
 /**
  * Защита диалога от телевизора и чужой речи. Телевизор звучит ровно и постоянно — это «фон»; твой голос рядом
  * с телефоном заметно громче фона. Движок распознавания сообщает громкость каждого кусочка звука: VoiceGate ведёт
- * уровень фона (быстро опускается, медленно поднимается) и для каждой фразы запоминает, насколько она громче фона.
+ * уровень фона (медиана за 10 секунд) и для каждой фразы запоминает, насколько она громче фона.
  * Реплики без слова активации (диалог) с маленьким запасом считаются телевизором и пропускаются.
  * Чистая логика, есть тесты.
  */
@@ -21,8 +21,9 @@ object VoiceGate {
         private set
 
     private val utterance = ArrayList<Double>()
+    private val history = ArrayList<Double>()
 
-    fun reset() { floorDb = -60.0; lastMarginDb = 99.0; synchronized(utterance) { utterance.clear() } }
+    fun reset() { floorDb = -60.0; lastMarginDb = 99.0; synchronized(utterance) { utterance.clear() }; synchronized(history) { history.clear() } }
 
     fun db(pcm: ShortArray, n: Int): Double {
         if (n <= 0) return -90.0
@@ -34,8 +35,11 @@ object VoiceGate {
 
     /** Очередной кусочек звука (~0,1 с). */
     fun frame(levelDb: Double) {
-        // Фон: вниз быстро (тишина), вверх медленно — короткая громкая речь фон почти не поднимает, постоянный ТВ — поднимает
-        floorDb = if (levelDb < floorDb) floorDb * 0.7 + levelDb * 0.3 else floorDb + (levelDb - floorDb) * 0.01
+        // Фон — медиана громкости за последние 10 секунд: паузы в речи телевизора и твоя короткая фраза её почти не сдвигают
+        synchronized(history) {
+            history += levelDb; if (history.size > 100) history.removeAt(0)
+            floorDb = history.sorted()[history.size / 2]
+        }
         // Фраза — последние 5 секунд перед концом (кусочки по 0,1 с): долгий ТВ-фон до неё не размывает оценку
         synchronized(utterance) { utterance += levelDb; if (utterance.size > 50) utterance.removeAt(0) }
     }
