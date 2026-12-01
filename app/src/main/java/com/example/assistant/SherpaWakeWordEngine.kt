@@ -225,6 +225,8 @@ class SherpaWakeWordEngine(context: Context) {
                         lastPartial = ""
                         wakeWordPartialSent = false
                     }
+                    // Громкость кусочка — для защиты от телевизора (VoiceGate)
+                    VoiceGate.frame(VoiceGate.db(pcm, n))
                     val floats = AudioResampler.toModel(pcm, n, captureRate)
                     gain.process(floats)
                     if (floats.isNotEmpty()) s.acceptWaveform(floats, SAMPLE_RATE)
@@ -243,6 +245,7 @@ class SherpaWakeWordEngine(context: Context) {
                     if (r.isEndpoint(s) && bargeActive) {
                         // Конец фразы, которой пользователь перебил ассистента: убираем эхо и стоп-слова в начале
                         val text = BargeIn.stripEcho(r.getResult(s).text.trim(), bargeSpoken, WakeWord.target)
+                        VoiceGate.endUtterance()
                         bargeActive = false
                         echoListening = false
                         wakeWordPartialSent = false
@@ -253,6 +256,7 @@ class SherpaWakeWordEngine(context: Context) {
                     }
                     if (r.isEndpoint(s)) {
                         val text = r.getResult(s).text.trim()
+                        VoiceGate.endUtterance()
                         val command = WakeWord.commandAfter(text)
                         if (text.isNotEmpty() && !(wakeWordPartialSent && command == "")) onText(text)
                         wakeWordPartialSent = false

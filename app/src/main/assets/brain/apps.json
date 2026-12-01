@@ -249,8 +249,7 @@
       "times": 25,
       "steps": [
        {
-        "action": "wait",
-        "sec": 7
+        "action": "wait_video"
        },
        {
         "action": "swipe",
@@ -375,8 +374,7 @@
       "times": 25,
       "steps": [
        {
-        "action": "wait",
-        "sec": 7
+        "action": "wait_video"
        },
        {
         "action": "swipe",

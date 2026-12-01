@@ -159,8 +159,10 @@ object AppCatalog {
             val installed = k.packages.any { p -> try { pm.getPackageInfo(p, 0); true } catch (_: Exception) { false } }
             if (!installed) continue
             val arr = k.scenarios ?: continue
+            val upgrade = prefs.getInt("app_scenarios_version", 1) < ScreenAgent.BUILTIN_VERSION
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                if (upgrade && o.optString("name") in seeded) ScreenAgent.upgradeBuiltin(context, o)
                 val name = o.optString("name"); if (name.isBlank() || name in seeded) continue
                 val triggers = o.optJSONArray("triggers")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
                 ScreenAgent.saveScript(context, name, o.optString("goal", name), AgentScript.parseSteps(o.optJSONArray("steps"), 0), triggers, expanded = true, auto = false)
@@ -168,5 +170,6 @@ object AppCatalog {
             }
         }
         if (changed) prefs.edit().putStringSet("app_scenarios_seeded", seeded).apply()
+        prefs.edit().putInt("app_scenarios_version", ScreenAgent.BUILTIN_VERSION).apply()
     }
 }

@@ -31,7 +31,7 @@ object AgentScript {
     data class Reply(val thought: String, val say: String, val steps: List<Step>, val done: Boolean, val ask: Boolean)
 
     val actions = setOf("tap", "long_press", "type", "send", "enter", "scroll", "swipe", "back", "home", "recents", "open_app", "open_url",
-        "wait", "wait_for", "read", "say", "repeat", "if_text", "task", "done", "ask")
+        "wait", "wait_for", "wait_video", "read", "say", "repeat", "if_text", "task", "done", "ask")
 
     /** Шаги, после которых экран другой и старые номера элементов не годятся. */
     val changesScreen = setOf("tap", "long_press", "send", "enter", "scroll", "swipe", "back", "home", "recents", "open_app", "open_url", "repeat", "if_text", "task")
@@ -44,7 +44,8 @@ object AgentScript {
         "scroll_down" to "scroll", "scroll_up" to "scroll", "swipe_up" to "swipe", "swipe_down" to "swipe", "swipe_left" to "swipe", "swipe_right" to "swipe",
         "open" to "open_app", "launch" to "open_app", "sleep" to "wait", "pause" to "wait", "loop" to "repeat", "finish" to "done",
         "stop" to "done", "question" to "ask", "speak" to "say", "if" to "if_text", "submit" to "send",
-        "url" to "open_url", "open_site" to "open_url", "browse" to "open_url", "ime_enter" to "enter", "key_enter" to "enter", "goal" to "task", "subtask" to "task"
+        "url" to "open_url", "open_site" to "open_url", "browse" to "open_url", "ime_enter" to "enter", "key_enter" to "enter", "goal" to "task", "subtask" to "task",
+        "watch" to "wait_video", "wait_end" to "wait_video", "watch_video" to "wait_video", "wait_video_end" to "wait_video"
     )
 
     fun parseReply(text: String): Reply? {
@@ -155,7 +156,7 @@ object AgentScript {
         if (low == "отправь" || low == "отправить" || low == "нажми отправить") return Step("send")
         Regex("^(?:листай|пролистай) (?:ленту|видео|рилсы|шортсы)(?: (\\d+) раз\\p{L}*)?").find(Calc.wordsToDigits(low))?.let { m ->
             val n = m.groupValues[1].toIntOrNull() ?: 20
-            return Step("repeat", times = n.coerceIn(1, 300), steps = listOf(Step("wait", sec = 6.0), Step("swipe", dir = "up")))
+            return Step("repeat", times = n.coerceIn(1, 300), steps = listOf(Step("wait_video"), Step("swipe", dir = "up")))
         }
         if (low.startsWith("листай") || low.startsWith("пролистай") || low.startsWith("прокрути")) return Step("scroll", dir = if (low.contains("вверх") || low.contains("наверх")) "up" else "down")
         if (low.startsWith("свайп")) return Step("swipe", dir = when { low.contains("вниз") -> "down"; low.contains("влево") -> "left"; low.contains("вправо") -> "right"; else -> "up" })
@@ -163,6 +164,7 @@ object AgentScript {
         if (low in setOf("домой", "на главный экран", "выйди на рабочий стол", "на рабочий стол")) return Step("home")
         if (low.startsWith("подожди") || low.startsWith("жди") || low.startsWith("пауза")) return Step("wait", sec = (num(low) ?: 2.0).coerceIn(0.3, 120.0))
         after("дождись", "жди пока появится")?.let { return Step("wait_for", text = it, sec = 10.0) }
+        if (low.startsWith("досмотри") || low.startsWith("досматривай") || low.startsWith("смотри до конца") || low == "дождись конца ролика") return Step("wait_video")
         if (low.startsWith("прочитай") || low.startsWith("прочти")) return Step("read")
         after("скажи")?.let { return Step("say", text = it) }
         return if (raw.isNotBlank()) Step("task", text = raw.trim()) else null
@@ -254,6 +256,23 @@ object AgentScript {
         // «листай ленту 10 раз» — число повторов из фразы
         val times = if (s.action == "repeat") values["n"]?.let { Calc.wordsToDigits(it).trim().toIntOrNull() }?.coerceIn(1, 300) ?: s.times else s.times
         s.copy(text = text, times = times, steps = fill(s.steps, values), otherwise = fill(s.otherwise, values))
+    }
+
+    /**
+     * Можно ли прогнать сценарий самому для проверки (ночью, без человека): ничего не отправляет, не звонит,
+     * не вводит текст, не платит и не удаляет, без мест {x}. Чистая логика, тесты.
+     */
+    fun safeToTest(steps: List<Step>): Boolean = steps.all { s ->
+        val t = TextMatch.normalize(s.text)
+        when (s.action) {
+            "send", "type", "long_press", "ask" -> false
+            "tap" -> !risky(s.text, "") && listOf("звон", "call", "вызов", "подпис", "subscribe", "лайк", "like", "запис", "rec").none { t.contains(it) }
+            "open_url" -> !s.text.contains('{') && listOf("tel:", "mailto:", "sms", "smsto:").none { s.text.lowercase().startsWith(it) }
+            "task" -> listOf("напиш", "отправ", "позвон", "ответ", "удал", "оплат", "купи", "введи").none { t.contains(it) }
+            "repeat" -> s.times <= 3 && safeToTest(s.steps)
+            "if_text" -> safeToTest(s.steps) && safeToTest(s.otherwise)
+            else -> !s.text.contains('{')
+        }
     }
 
     /**

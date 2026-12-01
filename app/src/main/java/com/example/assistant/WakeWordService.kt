@@ -472,6 +472,14 @@ class WakeWordService : Service() {
             return
         }
 
+        // Пока ассистент сам работает на экране (лента, видео), звук приложения слышен в микрофон:
+        // без слова активации принимаем только короткие «дальше» и «стоп»
+        if (ScreenAgent.running) {
+            val t = TextMatch.normalize(text)
+            if (t in agentControlWords) { ListenLog.add(this, "управление лентой", text); dispatchCommand(t) }
+            else ListenLog.add(this, "во время управления экраном без слова — пропускаю", text)
+            return
+        }
         if (System.currentTimeMillis() >= awaitingUntil) {
             // Сигнал «слушаю» прозвучал по ошибке (распознавание передумало: «пятниц…» оказалось «в пятницу»):
             // возвращаем музыку и готовим сигнал для следующего вызова
@@ -485,6 +493,12 @@ class WakeWordService : Service() {
             if (dialogActive && pendingCommand.isEmpty() && BargeIn.isEnd(text)) {
                 ListenLog.add(this, "конец диалога", text)
                 endDialog(sayBye = true)
+                return
+            }
+            // Телевизор/чужая речь: реплика без слова активации ненамного громче фона — не нам
+            val gateLevel = getSharedPreferences(PREFS, MODE_PRIVATE).getString("voice_gate", "normal") ?: "normal"
+            if (windowKind != WINDOW_CONFIRM && pendingCommand.isEmpty() && !VoiceGate.passes(gateLevel)) {
+                ListenLog.add(this, "тихо относительно фона (${"%.0f".format(VoiceGate.lastMarginDb)} дБ${if (VoiceGate.noisy()) ", шумно" else ""}) — похоже на ТВ, пропускаю", text)
                 return
             }
             // Шум и междометия («а», «мм») командой не считаем ни в каком окне
@@ -614,6 +628,8 @@ class WakeWordService : Service() {
         listeningCuePlayed = true
         scheduleWindowClose()
     }
+
+    private val agentControlWords = setOf("дальше", "следующий", "следующее", "следующий ролик", "пропусти", "скип", "стоп", "хватит", "остановись", "хватит листать")
 
     private val cancelWords = setOf("стоп", "отмена", "отмени", "хватит", "замолчи", "подожди", "не надо", "стой", "тихо")
 

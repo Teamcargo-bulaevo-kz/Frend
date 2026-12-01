@@ -124,6 +124,8 @@ class SettingsActivity : AppCompatActivity() {
         addSwitch("Постоянный диалог", "Микрофон слушает без перерыва, без слова активации. «Хватит» или кнопка «🎙» — закончить", WakeWordService.stickyDialog(this)) {
             if (WakeWordService.stickyDialog(this) != it) WakeWordService.toggleSticky(this)
         }
+        addChoice("Защита диалога от телевизора и шума", arrayOf("Выключена", "Обычная (голос громче фона)", "Сильная (только близкий голос)"),
+            prefs.getString("voice_gate", "normal") ?: "normal", arrayOf("off", "normal", "strong")) { prefs.edit().putString("voice_gate", it).apply() }
         addSwitch("Кнопки у края экрана", "🎙 диалог, ? что на экране, Aあ перевод, 🤖 управление — поверх любых приложений", ScreenOverlay.bubbleEnabled(this)) {
             ScreenOverlay.setBubble(this, it)
         }
@@ -135,6 +137,7 @@ class SettingsActivity : AppCompatActivity() {
         addChoice("Переспрашивать, если не уверен", arrayOf("Уточнять чаще", "Только когда не уверен", "Не переспрашивать (кроме необратимого)"),
             PromptStore.clarifyLevel(this), arrayOf("often", "normal", "never")) { PromptStore.setClarifyLevel(this, it) }
         addSeek("Уверенность понималки: выполнять сама от", PromptStore.intentConfidence(this), "%", 45, 80) { PromptStore.setIntentConfidence(this, it); OfflineBrain.invalidate() }
+        addSeek("Ролик без индикатора — смотреть, секунд", prefs.getInt("feed_seconds", 25), " с", 5, 120) { prefs.edit().putInt("feed_seconds", it).apply() }
         addAction("Сценарии и обучение", "Научить словами («открой хром, открой сайт…, нажми…») или показом — записью своих действий") {
             startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2))
         }
@@ -187,6 +190,30 @@ class SettingsActivity : AppCompatActivity() {
             prefs.edit().putBoolean("board_voice", it).apply()
         }
         addSwitch("Инструкция «Доска и чертёж» для модели", "Выключи, если не нужны рисунки по шагам.", PromptStore.builtInEnabled(this, PromptStore.BOARD)) { PromptStore.setBuiltIn(this, PromptStore.BOARD, it) }
+
+        section("Самообучение", "Ассистент учится на своих ошибках: днём записывает, где не понял, где ты сказал «не то» или «ещё раз», какие задания на экране не вышли; ночью разбирает их через модель — новые фразы, сценарии и правила для себя, изучает приложения, проверяет и чинит сценарии. Ничего не отправляет, не звонит и не платит.")
+        addAction("🌙 Начать ночное обучение", "Перед сном: телефон на зарядке, экран открыт (сам не погаснет). Утром — отчёт в чате") {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_RUN, "начни ночное обучение"))
+        }
+        addSwitch("Каждую ночь на зарядке", "В 3:17, если телефон заряжается: разбор ошибок, варианты, понималка (без экрана, если телефон заблокирован)", NightTrainer.auto(this)) {
+            NightTrainer.setAuto(this, it)
+        }
+        addAction("Правила, которые он вывел сам", "Посмотреть и удалить лишнее") {
+            val rules = PromptStore.selfRules(this)
+            if (rules.isEmpty()) Toast.makeText(this, "Пока правил нет — появятся после ночного обучения", Toast.LENGTH_LONG).show()
+            else androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Нажми, чтобы удалить").setItems(rules.toTypedArray()) { _, i ->
+                PromptStore.removeSelfRule(this, rules[i]); Toast.makeText(this, "Удалил", Toast.LENGTH_SHORT).show()
+            }.setPositiveButton("Закрыть", null).show()
+        }
+        addAction("Отчёты обучения и ошибки дня", "Что выучил за прошлые ночи и что пошло не так сегодня") {
+            val f = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("ru"))
+            val rep = NightTrainer.reports(this).take(5).joinToString("\n\n") { "${f.format(it.first)}\n${VisualSpec.plain(it.second)}" }
+            val today = Lessons.since(this, System.currentTimeMillis() - 86_400_000L).filter { it.kind != "agent_ok" }
+                .takeLast(15).joinToString("\n") { "• «${it.prompt.take(50)}» → ${it.answer.take(60)}" }
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Самообучение")
+                .setMessage((if (rep.isBlank()) "Ночных отчётов пока нет." else rep) + "\n\nОшибки за сутки:\n" + today.ifBlank { "нет" })
+                .setPositiveButton("OK", null).show()
+        }
 
         section("Приложения и интеграции", "Ассистент знает приложения телефона и сам учится ими пользоваться; твои приложения с GitHub и Frend Connect. Банки, кошельки, пароли и госуслуги защищены — их он не трогает.")
         addAction("Приложения", "Список, что знает, изучить, защитить") { startActivity(Intent(this, AppsActivity::class.java)) }

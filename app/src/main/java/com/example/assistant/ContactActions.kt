@@ -109,6 +109,16 @@ object ContactActions {
             is Pick.One -> {
                 val number = p.contact.numbers.first()
                 if (app.equals("sms", ignoreCase = true)) {
+                    // Есть разрешение на SMS и текст — отправляем сами, без экрана и кнопок
+                    if (!text.isNullOrBlank() && Prefs.autoSendAlways(context) &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.SEND_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        return try {
+                            @Suppress("DEPRECATION")
+                            val sms = if (android.os.Build.VERSION.SDK_INT >= 31) context.getSystemService(android.telephony.SmsManager::class.java) else android.telephony.SmsManager.getDefault()
+                            sms.sendMultipartTextMessage(number, null, sms.divideMessage(text), null, null)
+                            "Отправил SMS ${p.contact.name}: «$text» ✓"
+                        } catch (e: Exception) { "Не получилось отправить SMS: ${e.message}" }
+                    }
                     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).apply {
                         if (!text.isNullOrBlank()) putExtra("sms_body", text)
                     }

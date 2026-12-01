@@ -91,8 +91,28 @@ object PromptStore {
 
     fun remove(context: Context, name: String) = saveInstructions(context, instructions(context).filterNot { it.name.equals(name, true) })
 
+    // ---------------------------------------------------------------- правила, выведенные самим ассистентом
+
+    /** Правила, которые ассистент вывел из своих ошибок при обучении («WhatsApp: поиск чатов — значок лупы сверху»). */
+    fun selfRules(context: Context): List<String> = try {
+        val a = JSONArray(prefs(context).getString("self_rules", "[]"))
+        (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+    } catch (_: Exception) { emptyList() }
+
+    fun addSelfRules(context: Context, rules: List<String>) {
+        val merged = (selfRules(context) + rules.map { it.trim().take(200) }).filter { it.isNotBlank() }.distinct().takeLast(40)
+        prefs(context).edit().putString("self_rules", JSONArray(merged).toString()).apply()
+    }
+
+    fun removeSelfRule(context: Context, rule: String) =
+        prefs(context).edit().putString("self_rules", JSONArray(selfRules(context).filter { it != rule }).toString()).apply()
+
+    fun selfRulesText(context: Context): String? = selfRules(context).takeIf { it.isNotEmpty() }
+        ?.joinToString("\n", prefix = "ПРАВИЛА, КОТОРЫЕ ТЫ ВЫВЕЛ ИЗ СВОИХ ОШИБОК (соблюдай):\n") { "• $it" }
+
     /** Что добавить к системным сообщениям для этой просьбы; null — нечего. */
-    fun systemAddition(context: Context, prompt: String): String? = compose(custom(context), instructions(context), prompt)
+    fun systemAddition(context: Context, prompt: String): String? =
+        listOfNotNull(compose(custom(context), instructions(context), prompt), selfRulesText(context)).joinToString("\n").ifBlank { null }
 
     // ---------------------------------------------------------------- чистая логика (тесты)
 

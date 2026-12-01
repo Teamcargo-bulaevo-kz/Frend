@@ -14,6 +14,7 @@ class BootReceiver : BroadcastReceiver() {
             ReminderActions.rescheduleAll(context)
             DigestActions.rescheduleAll(context)
             ScheduledCommands.rescheduleAll(context)
+            if (NightTrainer.auto(context)) NightTrainer.setAuto(context, true)
         }
     }
 }

@@ -412,18 +412,47 @@ class AssistantAccessibilityService : AccessibilityService() {
                 found?.firstOrNull { it.isVisibleToUser }?.let { if (clickNode(it) || tapCenter(it)) return true }
             }
         }
-        val labels = listOf("отправить", "send")
+        // «Отправить», «Отправить сообщение», «Send», «Send message» — в подписи кнопки или в её тексте
+        fun isSend(n: AccessibilityNodeInfo): Boolean {
+            val d = (n.contentDescription ?: n.text)?.toString()?.trim()?.lowercase().orEmpty()
+            return d == "отправить" || d == "send" || d.startsWith("отправить сообщ") || d.startsWith("send message")
+        }
         for (root in roots()) {
             val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
             var seen = 0
-            while (stack.isNotEmpty() && seen++ < 600) {
+            while (stack.isNotEmpty() && seen++ < 800) {
                 val n = stack.removeFirst()
-                val d = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-                if (d in labels && n.isVisibleToUser) { if (clickNode(n) || tapCenter(n)) return true }
+                if (isSend(n) && n.isVisibleToUser) { if (clickNode(n) || tapCenter(n)) return true }
                 for (i in 0 until n.childCount) n.getChild(i)?.let(stack::add)
             }
         }
         return false
+    }
+
+    /**
+     * Сколько ролика просмотрено: (сейчас, всего) в миллисекундах или долях. Берётся из полосы прогресса
+     * (RangeInfo у SeekBar/ProgressBar) или из надписи «0:12 / 0:45». null — приложение не показывает прогресс.
+     */
+    fun mediaProgress(): Pair<Double, Double>? {
+        val root = rootInActiveWindow ?: return null
+        val time = Regex("(\\d{1,2}):(\\d{2})\\s*/\\s*(\\d{1,2}):(\\d{2})")
+        val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        var seen = 0
+        var best: Pair<Double, Double>? = null
+        while (stack.isNotEmpty() && seen++ < 1500) {
+            val n = stack.removeFirst()
+            if (n.isVisibleToUser) {
+                n.rangeInfo?.let { r -> if (r.max > r.min && r.max - r.min > 1f) best = best ?: ((r.current - r.min).toDouble() to (r.max - r.min).toDouble()) }
+                val t = (n.contentDescription ?: n.text)?.toString().orEmpty()
+                time.find(t)?.let { m ->
+                    val cur = m.groupValues[1].toInt() * 60 + m.groupValues[2].toInt()
+                    val all = m.groupValues[3].toInt() * 60 + m.groupValues[4].toInt()
+                    if (all > 0) return cur.toDouble() to all.toDouble()
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let(stack::add)
+        }
+        return best
     }
 
     fun currentPackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty()

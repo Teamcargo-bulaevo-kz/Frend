@@ -1,24 +1,156 @@
 [
-  {"name": "Листать ленту", "goal": "листать ленту в открытом приложении",
-   "triggers": ["листай ленту", "листай дальше", "листай видео", "листай рилсы", "листай шортсы", "смотри ленту", "пролистывай видео", "листай ленту {n} раз"],
-   "steps": [{"action": "repeat", "times": 25, "steps": [{"action": "wait", "sec": 7}, {"action": "swipe", "dir": "up"}]}]},
-  {"name": "Листать тикток", "goal": "открыть TikTok и листать ленту",
-   "triggers": ["листай тикток", "смотри тикток", "включи тикток и листай", "полистай тикток"],
-   "steps": [{"action": "open_app", "text": "TikTok"}, {"action": "wait", "sec": 4},
-             {"action": "repeat", "times": 25, "steps": [{"action": "wait", "sec": 7}, {"action": "swipe", "dir": "up"}]}]},
-  {"name": "Найти в ютубе", "goal": "найти видео на YouTube",
-   "triggers": ["найди в ютубе {x}", "найди на ютубе {x}", "поищи в ютубе {x}", "включи на ютубе {x}", "ютуб {x}"],
-   "steps": [{"action": "open_url", "text": "https://www.youtube.com/results?search_query={x}"}]},
-  {"name": "Ответить в WhatsApp", "goal": "ответить в последнем чате WhatsApp",
-   "triggers": ["ответь в ватсап {x}", "ответь в вотсап {x}", "ответь в whatsapp {x}", "ответь последнему в ватсап {x}"],
-   "steps": [{"action": "open_app", "text": "WhatsApp"}, {"action": "wait", "sec": 2},
-             {"action": "task", "text": "открой самый верхний (последний) чат в списке WhatsApp"},
-             {"action": "type", "text": "{x}"}, {"action": "send"}]},
-  {"name": "Прочитать последний чат WhatsApp", "goal": "прочитать последнее сообщение в WhatsApp",
-   "triggers": ["прочитай последнее сообщение в ватсап", "что мне написали в ватсап", "прочитай ватсап"],
-   "steps": [{"action": "open_app", "text": "WhatsApp"}, {"action": "wait", "sec": 2},
-             {"action": "task", "text": "открой самый верхний (последний) чат в списке WhatsApp"}, {"action": "wait", "sec": 1}, {"action": "read"}]},
-  {"name": "Открыть сайт", "goal": "открыть сайт в браузере",
-   "triggers": ["открой в хроме {x}", "открой в браузере {x}"],
-   "steps": [{"action": "open_url", "text": "{x}"}]}
+ {
+  "name": "Листать ленту",
+  "goal": "листать ленту в открытом приложении",
+  "triggers": [
+   "листай ленту",
+   "листай дальше",
+   "листай видео",
+   "листай рилсы",
+   "листай шортсы",
+   "смотри ленту",
+   "пролистывай видео",
+   "листай ленту {n} раз"
+  ],
+  "steps": [
+   {
+    "action": "repeat",
+    "times": 25,
+    "steps": [
+     {
+      "action": "wait_video"
+     },
+     {
+      "action": "swipe",
+      "dir": "up"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Листать тикток",
+  "goal": "открыть TikTok и листать ленту",
+  "triggers": [
+   "листай тикток",
+   "смотри тикток",
+   "включи тикток и листай",
+   "полистай тикток"
+  ],
+  "steps": [
+   {
+    "action": "open_app",
+    "text": "TikTok"
+   },
+   {
+    "action": "wait",
+    "sec": 4
+   },
+   {
+    "action": "repeat",
+    "times": 25,
+    "steps": [
+     {
+      "action": "wait_video"
+     },
+     {
+      "action": "swipe",
+      "dir": "up"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Найти в ютубе",
+  "goal": "найти видео на YouTube",
+  "triggers": [
+   "найди в ютубе {x}",
+   "найди на ютубе {x}",
+   "поищи в ютубе {x}",
+   "включи на ютубе {x}",
+   "ютуб {x}"
+  ],
+  "steps": [
+   {
+    "action": "open_url",
+    "text": "https://www.youtube.com/results?search_query={x}"
+   }
+  ]
+ },
+ {
+  "name": "Ответить в WhatsApp",
+  "goal": "ответить в последнем чате WhatsApp",
+  "triggers": [
+   "ответь в ватсап {x}",
+   "ответь в вотсап {x}",
+   "ответь в whatsapp {x}",
+   "ответь последнему в ватсап {x}"
+  ],
+  "steps": [
+   {
+    "action": "open_app",
+    "text": "WhatsApp"
+   },
+   {
+    "action": "wait",
+    "sec": 2
+   },
+   {
+    "action": "task",
+    "text": "открой самый верхний (последний) чат в списке WhatsApp"
+   },
+   {
+    "action": "type",
+    "text": "{x}"
+   },
+   {
+    "action": "send"
+   }
+  ]
+ },
+ {
+  "name": "Прочитать последний чат WhatsApp",
+  "goal": "прочитать последнее сообщение в WhatsApp",
+  "triggers": [
+   "прочитай последнее сообщение в ватсап",
+   "что мне написали в ватсап",
+   "прочитай ватсап"
+  ],
+  "steps": [
+   {
+    "action": "open_app",
+    "text": "WhatsApp"
+   },
+   {
+    "action": "wait",
+    "sec": 2
+   },
+   {
+    "action": "task",
+    "text": "открой самый верхний (последний) чат в списке WhatsApp"
+   },
+   {
+    "action": "wait",
+    "sec": 1
+   },
+   {
+    "action": "read"
+   }
+  ]
+ },
+ {
+  "name": "Открыть сайт",
+  "goal": "открыть сайт в браузере",
+  "triggers": [
+   "открой в хроме {x}",
+   "открой в браузере {x}"
+  ],
+  "steps": [
+   {
+    "action": "open_url",
+    "text": "{x}"
+   }
+  ]
+ }
 ]

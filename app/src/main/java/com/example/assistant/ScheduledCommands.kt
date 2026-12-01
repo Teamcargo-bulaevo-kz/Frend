@@ -517,6 +517,7 @@ object Prefs {
     /** Подтверждать ли запланированное: auto — выполнять сразу, ask — спросить окном в назначенное время. */
     fun scheduledConfirm(context: Context) = p(context).getString("scheduled_confirm", "auto") ?: "auto"
     fun setScheduledConfirm(context: Context, v: String) = p(context).edit().putString("scheduled_confirm", v).apply()
-    fun autoSendAlways(context: Context) = p(context).getBoolean("auto_send_always", false)
+    /** Обычное «напиши Максиму …» — тоже отправлять самому (по умолчанию да: так и просят). */
+    fun autoSendAlways(context: Context) = p(context).getBoolean("auto_send_always", true)
     fun setAutoSendAlways(context: Context, v: Boolean) = p(context).edit().putBoolean("auto_send_always", v).apply()
 }

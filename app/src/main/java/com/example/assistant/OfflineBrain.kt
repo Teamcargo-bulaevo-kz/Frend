@@ -201,6 +201,11 @@ object OfflineBrain {
         return if (relaxed) model(context).predict(prompt, (min - 0.13).coerceAtLeast(0.4), 0.04) else model(context).predict(prompt, min)
     }
 
+    /** Канонические команды, которые понималка умеет выполнять без модели (встроенные и новые функции). */
+    fun canonicals(context: Context): List<String> =
+        (IntentModel.parseTsv(asset(context, "brain/intents.tsv")) + IntentModel.parseTsv(asset(context, "brain/features.tsv")))
+            .map { it.first }.filter { it != IntentModel.NONE }.distinct()
+
     /** Лучшая догадка ниже порога уверенности — чтобы переспросить «ты имел в виду …?». */
     fun guess(context: Context, prompt: String, minScore: Double): IntentModel.Match? {
         if (TextMatch.normalize(prompt).split(' ').size > 10) return null

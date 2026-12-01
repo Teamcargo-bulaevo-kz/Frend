@@ -103,9 +103,29 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 if (Confirm.isNo(prompt)) return "Хорошо, отменил."
             }
         }
+        // «Ещё раз» — повторить прошлую просьбу (раньше путалось с «повтори песню» → «ничего не играет»)
+        if (Lessons.isRetry(prompt)) {
+            val history = ChatHistory.load(context)
+            val prev = Lessons.previousRequest(history)
+            if (prev != null) {
+                val lastAnswer = history.lastOrNull { it.role == "assistant" }?.text.orEmpty()
+                if (Lessons.looksFailed(lastAnswer)) Lessons.add(context, "retry", prev, lastAnswer)
+                return handle(prev, fromVoice)
+            }
+        }
+        // «Не то», «неправильно» — урок на ночь, сразу просим сказать иначе
+        if (Lessons.isNegative(prompt)) {
+            val history = ChatHistory.load(context)
+            val prev = Lessons.previousRequest(history)
+            if (prev != null) {
+                Lessons.add(context, "negative", prev, history.lastOrNull { it.role == "assistant" }?.text.orEmpty())
+                return "Понял, ошибся с «${prev.take(60)}». Запомнил — разберусь при обучении. Скажи по-другому или научи: «когда я говорю …, делай …»."
+            }
+        }
         asks.clear()
         AutoSend.takeRequest()
         var raw = handleInner(prompt, fromVoice)
+        if (Lessons.looksFailed(raw)) Lessons.add(context, "fail", prompt, raw)
         // Чат мессенджера открыт с готовым текстом и автоотправка включена — нажимаем «Отправить» сами
         if (AutoSend.takeRequest()) {
             raw = if (AutoSend.press()) raw.replace(Regex("\\s*Нажми «Отправить»\\.?"), "").trimEnd('.', ' ') + ". Отправил ✓"
@@ -131,6 +151,14 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             ScheduledCommands.parse(prompt)?.let { return ScheduledCommands.add(context, it.command, it.at, it.daily) }
         }
 
+        // Идёт управление экраном (лента роликов): «дальше» — следующий ролик сразу, «стоп» — закончить
+        if (ScreenAgent.running) {
+            val t = TextMatch.normalize(prompt)
+            if (t in setOf("дальше", "следующее", "следующий", "следующее видео", "следующий ролик", "скип", "пропусти", "листай", "листай дальше", "некст")) {
+                ScreenAgent.skipWait(); return "Дальше"
+            }
+            if (t in setOf("стоп", "хватит", "остановись", "прекрати", "хватит листать", "стоп лента")) { ScreenAgent.stop(); return "Остановил." }
+        }
         // Команды новых функций: режим управления, запись, экраны приложения, уточнения
         FeatureCommands.parse(prompt)?.let { return runFeature(it) }
         // Команда своего приложения (Frend Connect) своей фразой — сразу, без модели и интернета
@@ -247,6 +275,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return if (PhoneActions.launch(context, i)) "Открываю: $title" else "Не получилось открыть «$title»"
         }
         return when (key) {
+            "night_start" -> NightTrainer.start(context)
             "apps_learn_all" -> AppLearner.learnAll(context)
             "apps_github" -> GitHubApps.sync(context)
             "apps_list" -> appsAction("list", "")

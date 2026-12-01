@@ -36,6 +36,13 @@ object ScreenAgent {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile private var stopRequested = false
+    /** «Дальше» во время просмотра — не ждать конца ролика. */
+    @Volatile private var skipRequested = false
+
+    fun skipWait() { skipRequested = true }
+
+    /** Сколько смотреть ролик, если приложение не показывает прогресс (секунды, настройка). */
+    fun feedSeconds(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("feed_seconds", 25).coerceIn(5, 180)
     @Volatile var running = false
         private set
 
@@ -106,14 +113,36 @@ object ScreenAgent {
         val text = try { context.assets.open("brain/scenarios.json").bufferedReader().use { it.readText() } } catch (_: Exception) { return }
         val arr = try { JSONArray(text) } catch (_: Exception) { return }
         var changed = false
+        // Новая версия встроенных сценариев (например, «досматривать ролики») — обновляем шаги, свои фразы оставляем
+        val upgrade = prefs.getInt("scenarios_version", 1) < BUILTIN_VERSION
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val name = o.optString("name"); if (name.isBlank() || name in seeded) continue
+            val name = o.optString("name")
+            if (upgrade && name in seeded) upgradeBuiltin(context, o)
+            if (name.isBlank() || name in seeded) continue
             val f = File(dir(context), Skill.fileName(name))
             if (!f.exists()) f.writeText(o.toString(2))
             seeded += name; changed = true
         }
         if (changed) prefs.edit().putStringSet("scenarios_seeded_names", seeded).apply()
+        if (upgrade) prefs.edit().putInt("scenarios_version", BUILTIN_VERSION).apply()
+    }
+
+    /** Версия встроенных сценариев: 2 — ролики досматриваются (wait_video). */
+    const val BUILTIN_VERSION = 2
+
+    /** Обновить шаги встроенного сценария, сохранив фразы (и придуманные варианты). Файл удалён — не возвращаем. */
+    fun upgradeBuiltin(context: Context, fresh: JSONObject) {
+        val f = File(dir(context), Skill.fileName(fresh.optString("name")))
+        if (!f.exists()) return
+        try {
+            val old = JSONObject(f.readText())
+            val triggers = LinkedHashSet<String>()
+            listOf(old.optJSONArray("triggers"), fresh.optJSONArray("triggers")).forEach { a -> if (a != null) for (i in 0 until a.length()) triggers += a.optString(i) }
+            old.put("steps", fresh.optJSONArray("steps")).put("triggers", JSONArray(triggers.toList()))
+            f.writeText(old.toString(2))
+            cache = null
+        } catch (_: Exception) {}
     }
 
     @Volatile private var seededOnce = false
@@ -266,12 +295,12 @@ object ScreenAgent {
             "{\"action\":\"type\",\"text\":\"…\"} — ввести в поле (сначала tap по полю); {\"action\":\"send\"} — кнопка «Отправить» в мессенджере; " +
             "{\"action\":\"scroll\",\"dir\":\"down|up\"}; {\"action\":\"swipe\",\"dir\":\"up|down|left|right\"} (up — следующее видео в ленте); " +
             "back, home, recents; {\"action\":\"open_app\",\"text\":\"название\"}; {\"action\":\"wait\",\"sec\":2}; {\"action\":\"wait_for\",\"text\":\"…\",\"sec\":8}; " +
-            "{\"action\":\"read\"} — прочитать экран (текст увидишь в следующем круге); {\"action\":\"say\",\"text\":\"…\"}; " +
+            "{\"action\":\"wait_video\"} — дождаться конца ролика; {\"action\":\"read\"} — прочитать экран (текст увидишь в следующем круге); {\"action\":\"say\",\"text\":\"…\"}; " +
             "{\"action\":\"repeat\",\"times\":N,\"steps\":[…]}; {\"action\":\"if_text\",\"text\":\"…\",\"then\":[…],\"else\":[…]}; " +
             "{\"action\":\"done\",\"text\":\"итог\"}; {\"action\":\"ask\",\"text\":\"вопрос пользователю\"}. " +
             "ПРАВИЛА. 1) Номера элементов — только из текущего списка и только до первого шага, который меняет экран; после него нажимай по text. " +
             "2) Повторяющееся (листать ленту, смотреть видео, лайкать, пролистать много раз) — один repeat с wait, например " +
-            "{\"action\":\"repeat\",\"times\":20,\"steps\":[{\"action\":\"wait\",\"sec\":6},{\"action\":\"swipe\",\"dir\":\"up\"}]}, и done:true. " +
+            "{\"action\":\"repeat\",\"times\":20,\"steps\":[{\"action\":\"wait_video\"},{\"action\":\"swipe\",\"dir\":\"up\"}]} (wait_video — досмотреть ролик до конца), и done:true. " +
             "3) Сообщение: открой приложение, найди чат (поиск или список), tap по полю ввода, type, send; проверь, что ушло. " +
             "4) Нужно что-то прочитать или найти — read, потом решай. 5) Нужное приложение не открыто — open_app. " +
             "6) Цель достигнута — done:true, say — короткий итог (если просили прочитать — перескажи прочитанное). " +
@@ -285,7 +314,13 @@ object ScreenAgent {
      * только «стоп» (голосом, на полоске сверху или кнопкой «🤖»).
      */
     suspend fun run(context: Context, goal: String, useSaved: Boolean = true): String =
-        detached(context, goal) { runInner(context, goal, useSaved) }
+        detached(context, goal) {
+            runInner(context, goal, useSaved).also { r ->
+                // Как прошло — материал для ночного разбора ошибок
+                Lessons.add(context, if (Lessons.looksFailed(r) || r.startsWith("Остановил") || r.startsWith("Сделал")) "agent_fail" else "agent_ok",
+                    goal, r, AgentScript.toJson(lastScript).toString())
+            }
+        }
 
     suspend fun replay(context: Context, s: Saved, values: Map<String, String> = emptyMap()): String =
         detached(context, s.name) { replayInner(context, s, values) }
@@ -305,6 +340,8 @@ object ScreenAgent {
     suspend fun status(text: String) = bar(text)
 
     fun stopped() = stopRequested
+
+    fun clearStop() { stopRequested = false }
 
     private suspend fun detached(context: Context, title: String, block: suspend () -> String): String {
         val app = context.applicationContext
@@ -450,7 +487,7 @@ object ScreenAgent {
                 else ""
             } else {
                 val messages = JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", SYSTEM + " " + clarifyRule(PromptStore.clarifyLevel(s))))
+                    .put(JSONObject().put("role", "system").put("content", SYSTEM + " " + clarifyRule(PromptStore.clarifyLevel(s)) + (PromptStore.selfRulesText(s)?.let { "\n$it" } ?: "")))
                     .put(JSONObject().put("role", "user").put("content", user))
                 (client.sendConversation(messages, null, effort = "low", maxTokens = 900) as? GroqResult.FinalText)?.text.orEmpty()
             }
@@ -567,6 +604,30 @@ object ScreenAgent {
                     if (r.startsWith("Не ") || r.startsWith("Остановил") || r.startsWith("Нужна")) { failure = r; return false }
                 }
                 "wait" -> { sleep(st.sec.coerceAtLeast(0.3)); if (record) recorded += st }
+                "wait_video" -> {
+                    // Досматриваем ролик: по полосе прогресса или «0:12 / 0:45»; нет прогресса — заданное время
+                    skipRequested = false
+                    val started = System.currentTimeMillis()
+                    val until = started + ((if (st.sec > 0) st.sec else 180.0) * 1000).toLong()
+                    val fallback = feedSeconds(context) * 1000L
+                    var last: Pair<Double, Double>? = null
+                    var seenProgress = false
+                    delay(1200)
+                    while (System.currentTimeMillis() < until && !stopRequested && !skipRequested) {
+                        val p = withContext(Dispatchers.Main) { try { s.mediaProgress() } catch (_: Exception) { null } }
+                        if (p != null) {
+                            seenProgress = true
+                            val (cur, all) = p
+                            if (all > 0 && cur >= all * 0.97) break
+                            // ролик начался заново (зациклился) — значит, досмотрен
+                            if (last != null && cur + all * 0.2 < last!!.first) break
+                            last = p
+                        } else if (!seenProgress && System.currentTimeMillis() - started > fallback) break
+                        delay(700)
+                    }
+                    skipRequested = false
+                    if (record) recorded += st
+                }
                 "wait_for" -> {
                     val until = System.currentTimeMillis() + ((if (st.sec > 0) st.sec else 8.0) * 1000).toLong()
                     val want = TextMatch.normalize(st.text)

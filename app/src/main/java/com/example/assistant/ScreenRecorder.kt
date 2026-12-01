@@ -76,6 +76,7 @@ object ScreenRecorder {
         "scroll" -> if (s.dir == "up") "Листать вверх" else "Листать вниз"
         "swipe" -> "Свайп ${s.dir}"
         "wait" -> "Подождать ${VisualView.fmt(s.sec)} с"
+        "wait_video" -> "Досмотреть ролик"
         "back" -> "Назад"
         "home" -> "Домой"
         "repeat" -> "Повторить ${s.times} раз"
