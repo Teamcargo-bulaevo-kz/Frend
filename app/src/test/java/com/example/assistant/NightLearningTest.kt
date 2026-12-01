@@ -46,14 +46,13 @@ class NightLearningTest {
     }
 
     @Test fun nightTestsOnlySafeScenarios() {
-        val s = AgentScript.Step
-        assertTrue(AgentScript.safeToTest(listOf(s("open_app", text = "YouTube"), s("tap", text = "Подписки"), s("wait_video"), s("read"))))
-        assertFalse(AgentScript.safeToTest(listOf(s("open_app", text = "WhatsApp"), s("type", text = "привет"), s("send"))))
-        assertFalse(AgentScript.safeToTest(listOf(s("tap", text = "Аудиозвонок"))))
-        assertFalse(AgentScript.safeToTest(listOf(s("open_url", text = "https://youtube.com/results?search_query={x}"))))
-        assertFalse(AgentScript.safeToTest(listOf(s("task", text = "напиши маме"))))
-        assertFalse(AgentScript.safeToTest(listOf(s("repeat", times = 25, steps = listOf(s("wait_video"), s("swipe", dir = "up"))))))
-        assertTrue(AgentScript.safeToTest(listOf(s("repeat", times = 2, steps = listOf(s("swipe", dir = "up"))))))
+        assertTrue(AgentScript.safeToTest(listOf(AgentScript.Step("open_app", text = "YouTube"), AgentScript.Step("tap", text = "Подписки"), AgentScript.Step("wait_video"), AgentScript.Step("read"))))
+        assertFalse(AgentScript.safeToTest(listOf(AgentScript.Step("open_app", text = "WhatsApp"), AgentScript.Step("type", text = "привет"), AgentScript.Step("send"))))
+        assertFalse(AgentScript.safeToTest(listOf(AgentScript.Step("tap", text = "Аудиозвонок"))))
+        assertFalse(AgentScript.safeToTest(listOf(AgentScript.Step("open_url", text = "https://youtube.com/results?search_query={x}"))))
+        assertFalse(AgentScript.safeToTest(listOf(AgentScript.Step("task", text = "напиши маме"))))
+        assertFalse(AgentScript.safeToTest(listOf(AgentScript.Step("repeat", times = 25, steps = listOf(AgentScript.Step("wait_video"), AgentScript.Step("swipe", dir = "up"))))))
+        assertTrue(AgentScript.safeToTest(listOf(AgentScript.Step("repeat", times = 2, steps = listOf(AgentScript.Step("swipe", dir = "up"))))))
     }
 
     @Test fun parsesNightReflection() {
