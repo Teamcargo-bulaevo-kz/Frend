@@ -165,6 +165,18 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         try { FrendConnect.match(context, prompt) } catch (_: Exception) { null }?.let { (t, c, args) ->
             return FrendConnect.call(context, t.pkg, c.command, args)
         }
+        // Твои ассоциации: «мой джем» → сценарий, «я дома» → команда, «как там мама» → ответ
+        try { Associations.match(context, prompt) } catch (_: Exception) { null }?.let { (a, values) -> runAssociation(a, values)?.let { return it } }
+        // «Свяжи „мой джем“ с „включи …“» — новая ассоциация голосом
+        Associations.parseVoice(prompt)?.let { (phrase, meaning) ->
+            Associations.add(context, phrase, "command", meaning, "голосом")
+            return "Запомнил: «$phrase» — это «$meaning». Посмотреть и поправить — «Обучение → Ассоциации»."
+        }
+        // «Научись включать мой джем» — задача на обучение
+        LearningGoals.parseLearn(prompt)?.let { goal ->
+            LearningGoals.add(context, goal)
+            return "Поставил себе задачу: «$goal». Разберусь сам — ночью или сейчас, если скажешь «учись сейчас». Задачи — «Обучение → Задачи»."
+        }
         AppCommands.parse(prompt)?.let { (action, arg) ->
             return when (action) {
                 "github_owner" -> { GitHubApps.setAccount(context, arg, GitHubApps.token(context)); GitHubApps.sync(context) }
@@ -182,6 +194,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // Уровень 1: правила
         local?.let { command ->
             runLocal(command)?.let { return it }
+        }
+        // Вопрос о состоянии («что с интернетом?», «работает ли вайфай») — отвечаем состоянием, ничего не переключая
+        if (QuestionGuard.isQuestion(prompt)) QuestionGuard.statusTopic(prompt)?.let { topic ->
+            return withContext(Dispatchers.IO) { DeviceActions.report(context, topic) }
         }
         // «Живой экран»: вопрос о том, что видно, — сразу со снимком экрана модели со зрением
         if (ScreenAssist.live(context) && ScreenAssist.aboutScreen(prompt)) {
@@ -241,8 +257,24 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             OfflineBrain.invalidate()
         }
         val match = withContext(Dispatchers.Default) { OfflineBrain.understand(context, prompt, relaxed) } ?: return null
+        // На вопрос понималка не переключает ничего: «что с интернетом» ≠ «включи интернет»
+        if (QuestionGuard.isQuestion(prompt) && QuestionGuard.changingCanonical(match.canonical)) return null
         ListenLog.add(context, "понималка", "«$prompt» → «${match.canonical}» (${"%.2f".format(match.score)})")
         return resolveCanonical(match.canonical, prompt)
+    }
+
+    @Volatile private var assocDepth = 0
+
+    /** Выполнить ассоциацию. null — не вышло (например, сценарий удалён) — тогда разбираем фразу как обычно. */
+    private suspend fun runAssociation(a: Associations.Assoc, values: Map<String, String>): String? {
+        if (assocDepth > 2) return null // ассоциация ссылается на саму себя
+        val value = Associations.fill(a.value, values)
+        return when (a.kind) {
+            "answer" -> value
+            "scenario" -> ScreenAgent.scripts(context).firstOrNull { it.name.equals(value, true) }?.let { ScreenAgent.replay(context, it, values) }
+            "app" -> value.split('|').let { FrendConnect.call(context, it[0], it.getOrElse(1) { "open" }, JSONObject().apply { values.forEach { (k, v) -> put(k, v) } }) }
+            else -> try { assocDepth++; handleInner(value, false) } finally { assocDepth-- }
+        }
     }
 
     /** Приложения: список, что умеет, изучить, GitHub. */
@@ -276,6 +308,14 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         }
         return when (key) {
             "night_start" -> NightTrainer.start(context)
+            "goals_list" -> LearningGoals.listText(context)
+            "goals_practice" -> {
+                if (LearningGoals.pending(context).isEmpty()) "Задач на обучение в очереди нет. Скажи: «научись …»."
+                else ScreenAgent.work(context, "🎓 Учусь") { LearningGoals.practice(context).joinToString("\n") }
+            }
+            "open_learning" -> open(LearningActivity::class.java, "обучение") { it.putExtra("tab", 0) }
+            "open_thoughts" -> open(LearningActivity::class.java, "мысли ассистента") { it.putExtra("tab", 2) }
+            "open_associations" -> open(LearningActivity::class.java, "ассоциации") { it.putExtra("tab", 1) }
             "apps_learn_all" -> AppLearner.learnAll(context)
             "apps_github" -> GitHubApps.sync(context)
             "apps_list" -> appsAction("list", "")
@@ -312,6 +352,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return withContext(Dispatchers.IO) { OfflineBrain.skills(context).firstOrNull { it.name == name } }?.let { runSkill(it) }
         }
         if (canonical.startsWith("learned:")) return runLearned(canonical.removePrefix("learned:"))
+        if (canonical.startsWith("assoc:")) {
+            return Associations.byId(context, canonical.removePrefix("assoc:"))?.let { runAssociation(it, emptyMap()) }
+        }
         if (canonical.startsWith("connect:")) {
             val (pkg, cmd) = canonical.removePrefix("connect:").split('|').let { it[0] to it.getOrElse(1) { "open" } }
             return FrendConnect.call(context, pkg, cmd, JSONObject())
@@ -356,6 +399,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         canonical.startsWith("learned:") -> canonical.removePrefix("learned:")
         canonical.startsWith("scenario:") -> "сценарий " + canonical.removePrefix("scenario:")
         canonical.startsWith("connect:") -> canonical.substringAfter('|') + " в приложении"
+        canonical.startsWith("assoc:") -> Associations.byId(context, canonical.removePrefix("assoc:"))?.value ?: canonical
         else -> IntentModel.fill(canonical, phrase) ?: canonical
     }
 
@@ -466,6 +510,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                     AssistantPrompt.VISUAL_NOTE + if (visualLevel == "often") " " + AssistantPrompt.VISUAL_OFTEN else ""))
             }
             put(JSONObject().put("role", "system").put("content", PromptStore.clarifyNote(PromptStore.clarifyLevel(context))))
+            if (QuestionGuard.isQuestion(prompt)) put(JSONObject().put("role", "system").put("content",
+                "Это ВОПРОС, а не просьба что-то изменить: ничего не включай и не выключай. Узнай состояние (device_info) и ответь; если что-то не так — предложи, что сделать."))
             if (AssistantPrompt.wantsBoard(prompt) && PromptStore.builtInEnabled(context, PromptStore.BOARD)) put(JSONObject().put("role", "system").put("content", AssistantPrompt.BOARD_NOTE))
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }
@@ -687,6 +733,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
     /** Выполняет одну функцию. Никогда не бросает исключений: ошибка возвращается текстом. */
     private suspend fun execute(name: String, a: JSONObject, confirmed: Boolean = false): String {
+        // Модель решила переключить, а пользователь только спросил — не переключаем, показываем состояние
+        if (name in QuestionGuard.changing && QuestionGuard.isQuestion(currentPrompt)) {
+            val topic = QuestionGuard.statusTopic(currentPrompt) ?: "toggles"
+            return "Ты спросил — ничего не переключаю. " + withContext(Dispatchers.IO) { DeviceActions.report(context, topic) }
+        }
         val result = executeRaw(name, a, confirmed)
         if (Confirm.isAsk(result)) {
             asks.add(PendingAction(name, a))

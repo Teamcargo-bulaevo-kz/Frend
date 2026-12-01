@@ -28,7 +28,12 @@ object FeatureCommands {
         "изучи мои приложения с гитхаба" to "apps_github",
         "покажи мои приложения" to "apps_list",
         "изучи это приложение" to "apps_learn_current",
-        "начни ночное обучение" to "night_start"
+        "начни ночное обучение" to "night_start",
+        "чему ты учишься" to "goals_list",
+        "учись сейчас" to "goals_practice",
+        "открой обучение" to "open_learning",
+        "покажи свои мысли" to "open_thoughts",
+        "мои ассоциации" to "open_associations"
     )
 
     val canonicals: Set<String> get() = canon.keys

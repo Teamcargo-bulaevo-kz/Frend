@@ -97,6 +97,12 @@ object NightTrainer {
             if (lessons.isEmpty()) lines += "Ошибок за день не было — разбирать нечего."
             else lines += reflect(context, lessons)
 
+            // 1б. Задачи на обучение — учебные попытки и разбор
+            if (ui && !ScreenAgent.stopped() && LearningGoals.pending(context).isNotEmpty()) {
+                status("1/5 Учусь по задачам", ui)
+                lines += LearningGoals.practice(context, limit = 4)
+            }
+
             // 2. Изучение приложений
             if (ui && !ScreenAgent.stopped()) {
                 status("2/5 Изучаю приложения", ui)
@@ -168,7 +174,8 @@ object NightTrainer {
                     }
                     "scenario" -> f.scenario?.let { sc ->
                         if (sc.steps.none { st -> st.action == "send" || st.action == "tap" && AgentScript.risky(st.text, "") }) {
-                            ScreenAgent.saveScript(context, sc.name, sc.goal, sc.steps, sc.phrases + sc.name, expanded = false, auto = true); newScenarios++
+                            ScreenAgent.saveScript(context, sc.name, sc.goal, sc.steps, sc.phrases + sc.name, expanded = false, auto = true,
+                                reason = "ночной разбор", note = f.lesson); newScenarios++
                         }
                     }
                     "rule" -> if (f.rule.isNotBlank()) rules += f.rule
@@ -176,6 +183,8 @@ object NightTrainer {
             }
         }
         if (rules.isNotEmpty()) PromptStore.addSelfRules(context, rules)
+        AgentTrace.note(context, "night", "Разбор ошибок за день (${lessons.size})", insights.distinct().take(20) + rules.map { "Правило: $it" },
+            "Новых фраз: $examples, сценариев: $newScenarios, правил: ${rules.size}", true)
         out += "Разобрал ошибок: ${lessons.size}. Новых фраз понял: $examples, новых сценариев: $newScenarios, правил для себя: ${rules.size}."
         insights.distinct().take(5).forEach { out += "Понял: $it" }
         return out

@@ -36,6 +36,9 @@ object ScreenAgent {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile private var stopRequested = false
+    /** Учебная попытка: дойти до цели, но последнее необратимое (отправить, позвонить) не делать. */
+    @Volatile var practice = false
+
     /** «Дальше» во время просмотра — не ждать конца ролика. */
     @Volatile private var skipRequested = false
 
@@ -162,15 +165,30 @@ object ScreenAgent {
         }.sortedBy { it.name.lowercase() }.also { cache = it }
     }
 
+    /**
+     * Сохраняет сценарий. Если он уже был и шаги поменялись — прошлая версия уходит в историю (до 6) с причиной:
+     * «самопочинка», «ночной разбор», «правка в редакторе». note — мысль ассистента о сценарии (видна в редакторе).
+     */
     fun saveScript(context: Context, name: String, goal: String, steps: List<AgentScript.Step>, triggers: List<String> = listOf(name),
-                   expanded: Boolean = false, auto: Boolean = false): String {
+                   expanded: Boolean = false, auto: Boolean = false, reason: String? = null, note: String? = null): String {
         if (steps.isEmpty()) return "Пока нечего сохранять: сначала попроси что-нибудь сделать на экране."
         val clean = name.trim().ifBlank { goal.take(30) }
         val f = File(dir(context), Skill.fileName(clean))
         val trig = (triggers + clean).map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
         cache = null
-        f.writeText(JSONObject().put("name", clean).put("goal", goal).put("triggers", JSONArray(trig)).put("steps", AgentScript.toJson(steps))
-            .put("expanded", expanded).put("auto", auto).toString(2))
+        val old = try { if (f.exists()) JSONObject(f.readText()) else null } catch (_: Exception) { null }
+        val o = old ?: JSONObject()
+        val newSteps = AgentScript.toJson(steps)
+        val oldSteps = old?.optJSONArray("steps")
+        if (oldSteps != null && oldSteps.toString() != newSteps.toString()) {
+            val h = old.optJSONArray("history") ?: JSONArray()
+            h.put(JSONObject().put("at", System.currentTimeMillis()).put("reason", reason ?: "изменён").put("steps", oldSteps))
+            val keep = JSONArray(); for (i in maxOf(0, h.length() - 6) until h.length()) keep.put(h.get(i))
+            o.put("history", keep)
+        }
+        o.put("name", clean).put("goal", goal).put("triggers", JSONArray(trig)).put("steps", newSteps).put("expanded", expanded).put("auto", auto)
+        if (!note.isNullOrBlank()) o.put("note", note.take(600))
+        f.writeText(o.toString(2))
         OfflineBrain.invalidate() // фразы сценариев — тоже примеры для понималки
         return "Сохранил сценарий «$clean» (${steps.size} шагов). Запуск: «$clean» или «запусти сценарий $clean». Файл — Assistant/Сценарии."
     }
@@ -260,6 +278,9 @@ object ScreenAgent {
             bar("▶ Сценарий «${s.name}»")
             val r = Exec(context, service, s.goal, emptyList())
             r.run(AgentScript.fill(s.steps, values))
+            AgentTrace.round(withContext(Dispatchers.Main) { service.currentAppLabel() }, "Сценарий «${s.name}»: иду по сохранённым шагам",
+                "", AgentScript.toJson(s.steps).toString(), r.log, r.failure)
+            if (r.failure == null) lastScript = r.recorded.toList()
             // Шаг не вышел (кнопку переименовали, экран другой) — доделываем сами и запоминаем новый путь
             if (r.failure != null && !stopRequested && BuildConfig.GROQ_API_KEY.isNotBlank()) {
                 bar("🛠 Шаг изменился — доделываю сам")
@@ -269,7 +290,8 @@ object ScreenAgent {
                 val res = runInner(context, goal2, useSaved = false)
                 val bad = listOf("Не ", "Остановил", "Экран не меняется", "Сделал ", "Здесь нужно", "Нужна").any { res.startsWith(it) }
                 if (!bad && lastScript.isNotEmpty() && values.isEmpty()) {
-                    saveScript(context, s.name, s.goal, r.recorded + lastScript, s.triggers, s.expanded, s.auto)
+                    saveScript(context, s.name, s.goal, r.recorded + lastScript, s.triggers, s.expanded, s.auto,
+                        reason = "самопочинка: ${r.failure}", note = "Шаг «${r.failure}» перестал работать — доделал сам и запомнил новый путь.")
                     return "Сценарий «${s.name}»: «${r.failure}» — доделал сам и обновил сценарий, в следующий раз пойдёт по-новому. $res"
                 }
                 return if (!bad) res else "Сценарий «${s.name}» споткнулся (${r.failure}), доделать не вышло: $res"
@@ -349,13 +371,20 @@ object ScreenAgent {
         if (depth > 0) return block()
         val job = scope.async {
             depth++
+            AgentTrace.begin(title, if (practice) "practice" else "agent")
             val lock = try {
                 (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
                     .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "assistant:agent").apply { acquire(40 * 60_000L) }
             } catch (_: Exception) { null }
             // Постоянное уведомление ассистента держит процесс живым, пока он работает в чужом приложении
             try { AssistantService.start(app) } catch (_: Exception) {}
-            try { block() } finally { depth--; try { if (lock?.isHeld == true) lock.release() } catch (_: Exception) {} }
+            var result = ""
+            try { block().also { result = it } } finally {
+                depth--
+                try { if (lock?.isHeld == true) lock.release() } catch (_: Exception) {}
+                AgentTrace.finish(app, result.ifBlank { "Прервано" }, result.isNotBlank() && !Lessons.looksFailed(result) &&
+                    !result.startsWith("Остановил") && !result.startsWith("Сделал "), AgentScript.toJson(lastScript).toString())
+            }
         }
         return try {
             job.await()
@@ -424,6 +453,7 @@ object ScreenAgent {
                 if (reply.say.isNotBlank()) { bar("🤖 ${reply.say}"); summary = reply.say }
                 val exec = Exec(app, service, goal, nodes)
                 exec.run(reply.steps)
+                AgentTrace.round(appLabel, reply.thought, reply.say, AgentScript.toJson(reply.steps).toString(), exec.log, exec.failure)
                 lastChanged = reply.steps.any { it.action in AgentScript.changesScreen }
                 recorded += exec.recorded
                 history += exec.log
@@ -487,7 +517,7 @@ object ScreenAgent {
                 else ""
             } else {
                 val messages = JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", SYSTEM + " " + clarifyRule(PromptStore.clarifyLevel(s)) + (PromptStore.selfRulesText(s)?.let { "\n$it" } ?: "")))
+                    .put(JSONObject().put("role", "system").put("content", SYSTEM + (if (practice) " УЧЕБНАЯ ПОПЫТКА: дойди до цели, но последнее необратимое действие (отправить, позвонить, купить) не делай — вместо него done." else "") + " " + clarifyRule(PromptStore.clarifyLevel(s)) + (PromptStore.selfRulesText(s)?.let { "\n$it" } ?: "")))
                     .put(JSONObject().put("role", "user").put("content", user))
                 (client.sendConversation(messages, null, effort = "low", maxTokens = 900) as? GroqResult.FinalText)?.text.orEmpty()
             }
@@ -565,6 +595,7 @@ object ScreenAgent {
                     log += "ввёл «${st.text.take(40)}»"; if (record) recorded += st
                 }
                 "send" -> {
+                    if (practice) { doneText = "Дошёл до отправки — в учебной попытке не отправляю."; log += "(учёба) не отправляю"; if (record) recorded += st; return true }
                     if (AgentScript.risky("отправить", goal)) { risky = "Отправить"; return false }
                     val ok = withContext(Dispatchers.Main) { s.pressSend() || s.clickText("Отправить").startsWith("Нажал") }
                     if (!ok) { failure = "не нашёл кнопку «Отправить»"; return false }

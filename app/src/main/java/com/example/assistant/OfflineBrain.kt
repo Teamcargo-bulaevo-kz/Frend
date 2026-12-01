@@ -183,6 +183,8 @@ object OfflineBrain {
         ex += IntentModel.parseTsv(asset(context, "brain/features.tsv"))
         try { userIntentsFile(context).takeIf { it.exists() }?.let { ex += IntentModel.parseTsv(it.readText()) } } catch (_: Exception) {}
         skills(context).filter { it.enabled }.forEach { s -> (s.triggers + s.name).forEach { ex += ("skill:" + s.name) to it } }
+        // Твои ассоциации — похожие формулировки тоже срабатывают
+        try { ex += Associations.examples(context) } catch (_: Exception) {}
         // Команды своих приложений (Frend Connect): их фразы — тоже примеры
         try { ex += FrendConnect.examples(context) } catch (_: Exception) {}
         // Сценарии экрана: свои фразы и придуманные варианты — неточные формулировки тоже понимаются без интернета
@@ -199,6 +201,21 @@ object OfflineBrain {
         if (words > 10) return null // длинные фразы — это вопросы и беседа, а не команды
         val min = PromptStore.intentConfidence(context) / 100.0
         return if (relaxed) model(context).predict(prompt, (min - 0.13).coerceAtLeast(0.4), 0.04) else model(context).predict(prompt, min)
+    }
+
+    /** Свои примеры понималки (выучено из «да», ночью, придумано Groq): канон → фразы. Для редактора ассоциаций. */
+    fun userExamples(context: Context): Map<String, List<String>> = try {
+        val f = userIntentsFile(context)
+        if (!f.exists()) emptyMap() else IntentModel.parseTsv(f.readText()).filter { (c, t) -> c != t }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
+    } catch (_: Exception) { emptyMap() }
+
+    /** Перезаписать фразы одной команды (пустой список — удалить её примеры). */
+    fun setUserExamples(context: Context, canonical: String, phrases: List<String>) {
+        val all = LinkedHashMap<String, List<String>>(userExamples(context))
+        if (phrases.isEmpty()) all.remove(canonical) else all[canonical] = phrases.map { TextMatch.normalize(it) }.filter { it.isNotBlank() }.distinct()
+        userIntentsFile(context).writeText("# Свои примеры понималки. Можно править.\n" + IntentModel.toTsv(all))
+        invalidate()
     }
 
     /** Канонические команды, которые понималка умеет выполнять без модели (встроенные и новые функции). */

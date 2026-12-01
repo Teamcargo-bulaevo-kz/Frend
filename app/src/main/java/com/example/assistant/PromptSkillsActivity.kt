@@ -181,7 +181,7 @@ class PromptSkillsActivity : KitActivity() {
                     rebuild()
                 }
             }
-            small("Шаги") { showText(sc.name, AgentScript.toJson(sc.steps).toString(2)) }
+            small("✏ Изменить") { startActivity(Intent(this, ScenarioEditorActivity::class.java).putExtra("name", sc.name)) }
             small("Удалить") { confirm("Удалить сценарий «${sc.name}»?") { ScreenAgent.deleteScript(this, sc.name); rebuild() } }
             c.addView(actions)
         }

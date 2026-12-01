@@ -180,6 +180,42 @@ object AgentScript {
         return name to AgentScript.fromDescription(m.groupValues[2])
     }
 
+    /** Названия действий для редактора. */
+    val actionTitles = linkedMapOf(
+        "open_app" to "Открыть приложение", "open_url" to "Открыть сайт или ссылку", "tap" to "Нажать надпись", "long_press" to "Долго нажать",
+        "type" to "Ввести текст", "enter" to "Нажать «Ввод»", "send" to "Нажать «Отправить»", "scroll" to "Листать", "swipe" to "Свайп",
+        "back" to "Назад", "home" to "Домой", "recents" to "Недавние приложения", "wait" to "Подождать", "wait_for" to "Дождаться надписи",
+        "wait_video" to "Досмотреть ролик", "read" to "Прочитать экран", "say" to "Сказать", "repeat" to "Повторить несколько раз",
+        "if_text" to "Если на экране есть надпись…", "task" to "Сделать словами (ИИ доделает)", "done" to "Готово", "ask" to "Спросить меня"
+    )
+
+    /** Шаги → фразы, которые понимает [fromDescription] (редактор «словами»). Чистая логика, тесты. */
+    fun toWords(steps: List<Step>): List<String> = steps.map { s ->
+        fun n(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else v.toString()
+        when (s.action) {
+            "open_app" -> "открой ${s.text}"
+            "open_url" -> "открой сайт ${s.text}"
+            "tap" -> "нажми ${s.text}"
+            "long_press" -> "долго нажми ${s.text}"
+            "type" -> "введи ${s.text}"
+            "enter" -> "нажми ввод"
+            "send" -> "отправь"
+            "scroll" -> if (s.dir == "up") "пролистай вверх" else "пролистай вниз"
+            "swipe" -> "свайп " + when (s.dir) { "down" -> "вниз"; "left" -> "влево"; "right" -> "вправо"; else -> "вверх" }
+            "back" -> "назад"
+            "home" -> "домой"
+            "wait" -> "подожди ${n(s.sec)}"
+            "wait_for" -> "дождись ${s.text}"
+            "wait_video" -> "досмотри ролик"
+            "read" -> "прочитай"
+            "say" -> "скажи ${s.text}"
+            "repeat" -> if (s.steps.size == 2 && s.steps[0].action == "wait_video" && s.steps[1].action == "swipe") "листай ленту ${s.times} раз"
+                else "повтори ${s.times} раз: " + toWords(s.steps).joinToString(" и ")
+            "task" -> s.text
+            else -> s.action
+        }
+    }
+
     // ---------------------------------------------------------------- самообучение: варианты
 
     /** Похожая задача, придуманная по сценарию: название, задача, фразы и шаги. */

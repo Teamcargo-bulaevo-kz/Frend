@@ -1,0 +1,170 @@
+package com.example.assistant
+
+import android.content.Intent
+import android.widget.LinearLayout
+import androidx.appcompat.app.AlertDialog
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Обучение ассистента — всё, чему он учится, видно и правится:
+ *  • Задачи — «научись …»: очередь, статус, разбор неудач; «учиться сейчас».
+ *  • Ассоциации — твои слова → что они значат (команда, сценарий, ответ, команда приложения); фразы, которые
+ *    понималка выучила сама (можно поправить и удалить); предложения модели — принимаешь сам.
+ *  • Мысли — ход мыслей по каждому заданию: что думал, что сделал, где ошибся; удачное — сохранить сценарием и править.
+ */
+class LearningActivity : KitActivity() {
+
+    override val screenTitle = "Обучение"
+
+    private var tab = -1
+    private val fmt = SimpleDateFormat("d MMM HH:mm", Locale("ru"))
+
+    override fun build() {
+        if (tab < 0) tab = intent.getIntExtra("tab", 0).coerceIn(0, 2)
+        headerActions.removeAllViews()
+        headerButton("+", "Добавить") { if (tab == 0) addGoal() else if (tab == 1) editAssoc(null) else toast("Мысли появляются сами, когда ассистент работает") }
+        val tabs = MaterialButtonToggleGroup(this).apply { isSingleSelection = true; isSelectionRequired = true }
+        listOf("Задачи", "Ассоциации", "Мысли").forEachIndexed { i, t ->
+            tabs.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { id = 4000 + i; text = t; isAllCaps = false },
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        tabs.check(4000 + tab)
+        tabs.addOnButtonCheckedListener { _, id, checked -> if (checked && id - 4000 != tab) { tab = id - 4000; rebuild() } }
+        content.addView(tabs, LinearLayout.LayoutParams(-1, -2))
+        when (tab) { 0 -> goals(); 1 -> associations(); else -> thoughts() }
+    }
+
+    private fun chat(command: String) {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_RUN, command))
+        finish()
+    }
+
+    // ---------------------------------------------------------------- задачи
+
+    private fun goals() {
+        section("Задачи на обучение", "Скажи или впиши, чему научиться. Ассистент сделает учебную попытку на экране (без отправки, звонков и оплат), разберёт свои ошибки и сохранит чистый сценарий. Ночью — сам.")
+        button("🎓 Учиться сейчас", outlined = false) { chat("учись сейчас") }
+        button("🌙 Ночное обучение (задачи + разбор ошибок + приложения)") { chat("начни ночное обучение") }
+        val list = LearningGoals.all(this)
+        if (list.isEmpty()) { empty("Задач пока нет. Нажми «+» или скажи: «научись включать мой джем в YouTube Music»."); return }
+        list.sortedByDescending { it.updated }.forEach { g ->
+            val st = when (g.status) { "done" -> "✅ выучено"; "failed" -> "❌ не вышло (попыток ${g.attempts})"; else -> "🕓 в очереди" }
+            row("", g.text, st + (if (g.result.isNotBlank()) "\n${g.result.take(160)}" else "") + if (g.scenario.isNotBlank()) "\nСценарий: «${g.scenario}»" else "") { goalMenu(g) }
+        }
+    }
+
+    private fun addGoal() {
+        val f = field("Чему научиться: включать мой джем в YouTube Music")
+        formDialog("Новая задача", listOf(f), "Добавить") { (t) -> if (t.isNotBlank()) { LearningGoals.add(this, t); rebuild() } }
+    }
+
+    private fun goalMenu(g: LearningGoals.Goal) {
+        val items = listOfNotNull("Изменить", "Учиться снова", if (g.scenario.isNotBlank()) "Открыть сценарий в редакторе" else null, "Удалить").toTypedArray()
+        AlertDialog.Builder(this).setTitle(g.text).setItems(items) { _, i ->
+            when (items[i]) {
+                "Изменить" -> { val f = field("Задача", g.text); formDialog("Задача", listOf(f)) { (t) -> LearningGoals.update(this, g.copy(text = t, status = "new", attempts = 0)); rebuild() } }
+                "Учиться снова" -> { LearningGoals.update(this, g.copy(status = "new", attempts = 0)); chat("учись сейчас") }
+                "Открыть сценарий в редакторе" -> startActivity(Intent(this, ScenarioEditorActivity::class.java).putExtra("name", g.scenario))
+                "Удалить" -> confirm("Удалить задачу «${g.text}»?") { LearningGoals.remove(this, g.id); rebuild() }
+            }
+        }.show()
+    }
+
+    // ---------------------------------------------------------------- ассоциации
+
+    private fun associations() {
+        section("Мои ассоциации", "Твои слова → что они значат. Можно с местом {x}: «найди песню {x}» → команда «включи {x}». Голосом: «свяжи „мой джем“ с „включи мой джем в ютуб музыке“».")
+        button("✨ Предложить ассоциации (по ошибкам и частым просьбам)") { suggest() }
+        val own = Associations.all(this)
+        if (own.isEmpty()) content.addView(label("Своих ассоциаций пока нет — нажми «+».", 13.5f, dim = true).apply { setPadding(dp(4), dp(4), 0, dp(4)) })
+        own.forEach { a ->
+            row(if (a.auto) "✨" else "🔗", a.phrases.joinToString(" · "), "${Associations.kinds[a.kind] ?: a.kind}: ${a.value}" + if (a.note.isNotBlank()) "\n${a.note}" else "",
+                onLong = { confirm("Удалить ассоциацию?") { Associations.remove(this, a.id); rebuild() } }) { editAssoc(a) }
+        }
+        section("Что понималка выучила сама", "Фразы, которые ассистент понял по твоим «да», ночью и из придуманных вариантов: фраза → команда. Нажми — поправь список фраз (пусто — удалить).")
+        ui.launch {
+            val ex = withContext(Dispatchers.IO) { OfflineBrain.userExamples(applicationContext) }
+            if (ex.isEmpty()) content.addView(label("Пока ничего.", 13.5f, dim = true))
+            ex.entries.sortedBy { it.key }.take(150).forEach { (canonical, phrases) ->
+                row("🧠", canonical, phrases.take(8).joinToString(", ") + if (phrases.size > 8) " … ещё ${phrases.size - 8}" else "") { editExamples(canonical, phrases) }
+            }
+        }
+    }
+
+    private fun editAssoc(a: Associations.Assoc?) {
+        val phrases = field("Фразы через запятую: мой джем, включи джем", a?.phrases?.joinToString(", ").orEmpty())
+        val value = field("Что значит: включи мой джем в ютуб музыке", a?.value.orEmpty())
+        val note = field("Заметка (необязательно)", a?.note.orEmpty())
+        val kinds = Associations.kinds.keys.toList()
+        var kind = a?.kind ?: "command"
+        val kindBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Тип: " + Associations.kinds[kind]; isAllCaps = false
+            setOnClickListener {
+                AlertDialog.Builder(this@LearningActivity).setSingleChoiceItems(Associations.kinds.values.toTypedArray(), kinds.indexOf(kind)) { d, i ->
+                    kind = kinds[i]; text = "Тип: " + Associations.kinds[kind]; d.dismiss()
+                }.show()
+            }
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        listOf(phrases, kindBtn, value, note).forEach { box.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }) }
+        val b = AlertDialog.Builder(this).setTitle(if (a == null) "Новая ассоциация" else "Ассоциация").setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Сохранить") { _, _ ->
+                val list = PromptStore.splitTriggers(phrases.text.toString()).map { it.lowercase() }
+                if (list.isEmpty() || value.text.isBlank()) { toast("Нужны фраза и значение"); return@setPositiveButton }
+                if (kind == "scenario" && ScreenAgent.scripts(this).none { it.name.equals(value.text.toString().trim(), true) }) toast("Нет сценария с таким именем — проверь")
+                Associations.upsert(this, Associations.Assoc(a?.id ?: "a${System.currentTimeMillis()}", list, kind, value.text.toString().trim(), note.text.toString().trim(), false))
+                rebuild()
+            }.setNegativeButton("Отмена", null)
+        if (a != null) b.setNeutralButton("Проверить") { _, _ -> chat(a.phrases.first().replace("{x}", "тест")) }
+        b.show()
+    }
+
+    private fun editExamples(canonical: String, phrases: List<String>) {
+        val f = field("Фразы — по одной в строке", phrases.joinToString("\n"), multiLine = true)
+        formDialog(canonical, listOf(f), extra = "Удалить все" to { OfflineBrain.setUserExamples(this, canonical, emptyList()); rebuild() }) { (t) ->
+            OfflineBrain.setUserExamples(this, canonical, t.lines().map { it.trim() }.filter { it.isNotBlank() }); rebuild()
+        }
+    }
+
+    private fun suggest() {
+        toast("Думаю, какие ассоциации пригодятся…")
+        ui.launch {
+            val list = Associations.suggest(this@LearningActivity)
+            if (list.isEmpty()) { toast("Предложить нечего (или нет связи)"); return@launch }
+            val checked = BooleanArray(list.size) { true }
+            AlertDialog.Builder(this@LearningActivity).setTitle("Принять ассоциации")
+                .setMultiChoiceItems(list.map { "«${it.phrases.first()}» → ${it.value}" + if (it.note.isNotBlank()) " (${it.note.take(60)})" else "" }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+                .setPositiveButton("Принять") { _, _ -> list.filterIndexed { i, _ -> checked[i] }.forEach { Associations.upsert(this@LearningActivity, it) }; rebuild() }
+                .setNegativeButton("Отмена", null).show()
+        }
+    }
+
+    // ---------------------------------------------------------------- мысли
+
+    private fun thoughts() {
+        section("Ход мыслей", "Как ассистент думал и что делал: по каждому кругу — мысль, шаги, ошибки, итог. Удачное можно сохранить сценарием и поправить в редакторе.")
+        val runs = AgentTrace.all(this)
+        if (runs.isEmpty()) { empty("Пока пусто — появится, когда ассистент поработает на экране, поучится или проведёт ночной разбор."); return }
+        runs.forEach { r ->
+            val kind = when (r.kind) { "practice" -> "учёба"; "goal" -> "разбор задачи"; "night" -> "ночной разбор"; else -> "задание" }
+            row(if (r.ok) "✅" else "❌", r.goal.take(80), "$kind · ${fmt.format(Date(r.at))} · кругов: ${r.rounds.size}\n${r.result.take(120)}") { showRun(r) }
+        }
+    }
+
+    private fun showRun(r: AgentTrace.Run) {
+        val tv = label(AgentTrace.describe(r), 13.5f).apply { setPadding(dp(20), dp(8), dp(20), dp(8)); setTextIsSelectable(true) }
+        val b = AlertDialog.Builder(this).setTitle(r.goal.take(60)).setView(android.widget.ScrollView(this).apply { addView(tv) }).setPositiveButton("Закрыть", null)
+        val steps = try { AgentScript.parseSteps(org.json.JSONArray(r.script.ifBlank { "[]" }), 0) } catch (_: Exception) { emptyList() }
+        if (steps.isNotEmpty()) b.setNeutralButton("Сценарий из этого") { _, _ ->
+            startActivity(Intent(this, ScenarioEditorActivity::class.java).putExtra("goal", r.goal).putExtra("steps", AgentScript.toJson(steps).toString()))
+        }
+        b.show()
+    }
+}

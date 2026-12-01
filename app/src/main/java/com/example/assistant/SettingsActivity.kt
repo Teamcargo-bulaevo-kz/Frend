@@ -192,6 +192,9 @@ class SettingsActivity : AppCompatActivity() {
         addSwitch("Инструкция «Доска и чертёж» для модели", "Выключи, если не нужны рисунки по шагам.", PromptStore.builtInEnabled(this, PromptStore.BOARD)) { PromptStore.setBuiltIn(this, PromptStore.BOARD, it) }
 
         section("Самообучение", "Ассистент учится на своих ошибках: днём записывает, где не понял, где ты сказал «не то» или «ещё раз», какие задания на экране не вышли; ночью разбирает их через модель — новые фразы, сценарии и правила для себя, изучает приложения, проверяет и чинит сценарии. Ничего не отправляет, не звонит и не платит.")
+        addAction("🎓 Обучение: задачи, ассоциации, мысли", "Поставить задачу «научись …», создать и править ассоциации, посмотреть ход мыслей") {
+            startActivity(Intent(this, LearningActivity::class.java))
+        }
         addAction("🌙 Начать ночное обучение", "Перед сном: телефон на зарядке, экран открыт (сам не погаснет). Утром — отчёт в чате") {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_RUN, "начни ночное обучение"))
         }
