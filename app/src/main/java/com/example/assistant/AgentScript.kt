@@ -266,7 +266,7 @@ object AgentScript {
         val t = TextMatch.normalize(s.text)
         when (s.action) {
             "send", "type", "long_press", "ask" -> false
-            "tap" -> !risky(s.text, "") && listOf("звон", "call", "вызов", "подпис", "subscribe", "лайк", "like", "запис", "rec").none { t.contains(it) }
+            "tap" -> !risky(s.text, "") && listOf("звон", "call", "вызов", "подписат", "subscribe", "лайк", "like", "записат", "запись", "rec").none { t.contains(it) }
             "open_url" -> !s.text.contains('{') && listOf("tel:", "mailto:", "sms", "smsto:").none { s.text.lowercase().startsWith(it) }
             "task" -> listOf("напиш", "отправ", "позвон", "ответ", "удал", "оплат", "купи", "введи").none { t.contains(it) }
             "repeat" -> s.times <= 3 && safeToTest(s.steps)
