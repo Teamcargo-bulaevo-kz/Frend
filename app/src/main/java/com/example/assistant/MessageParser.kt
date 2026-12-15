@@ -26,27 +26,84 @@ object MessageParser {
         return result
     }
 
-    /** Границы выделений в тексте: **жирный** и `код`. Возвращает текст без значков и списки диапазонов. */
-    data class Styled(val text: String, val bold: List<IntRange>, val mono: List<IntRange>)
+    /**
+     * Текст с разметкой: жирный, код, курсив, зачёркнутый, заголовки (#), цитаты (>), пункты списков (с отступом),
+     * ссылки [текст](адрес) и разделитель (---). Диапазоны — в итоговом тексте [text].
+     */
+    data class Styled(
+        val text: String,
+        val bold: List<IntRange>,
+        val mono: List<IntRange>,
+        val italic: List<IntRange> = emptyList(),
+        val strike: List<IntRange> = emptyList(),
+        val headings: List<Pair<IntRange, Int>> = emptyList(),
+        val quotes: List<IntRange> = emptyList(),
+        val items: List<IntRange> = emptyList(),
+        val links: List<Pair<IntRange, String>> = emptyList(),
+        val rules: List<IntRange> = emptyList()
+    )
 
-    private val inline = Regex("\\*\\*(.+?)\\*\\*|`([^`\\n]+)`")
+    private val inline = Regex(
+        "\\*\\*(.+?)\\*\\*|`([^`\\n]+)`|~~(.+?)~~|\\[([^\\]\\n]+)\\]\\((https?://[^)\\s]+)\\)" +
+            "|(?<![\\p{L}\\p{N}*])\\*([^*\\n]+?)\\*(?![\\p{L}\\p{N}*])|(?<![\\p{L}\\p{N}_])_([^_\\n]+?)_(?![\\p{L}\\p{N}_])"
+    )
+    private val headingRe = Regex("^(#{1,3})\\s+(.+)$")
+    private val bulletRe = Regex("^\\s*[-*•]\\s+(.+)$")
+    private val numberRe = Regex("^\\s*(\\d{1,3})[.)]\\s+(.+)$")
+    private val ruleRe = Regex("^\\s*(?:-{3,}|\\*{3,}|_{3,})\\s*$")
 
     fun styled(raw: String): Styled {
         val sb = StringBuilder()
-        val bold = ArrayList<IntRange>()
-        val mono = ArrayList<IntRange>()
-        var last = 0
-        for (m in inline.findAll(raw)) {
-            sb.append(raw, last, m.range.first)
-            val start = sb.length
-            if (m.groups[1] != null) {
-                sb.append(m.groupValues[1]); bold.add(start until sb.length)
-            } else {
-                sb.append(m.groupValues[2]); mono.add(start until sb.length)
+        val bold = ArrayList<IntRange>(); val mono = ArrayList<IntRange>(); val italic = ArrayList<IntRange>(); val strike = ArrayList<IntRange>()
+        val headings = ArrayList<Pair<IntRange, Int>>(); val quotes = ArrayList<IntRange>(); val items = ArrayList<IntRange>()
+        val links = ArrayList<Pair<IntRange, String>>(); val rules = ArrayList<IntRange>()
+
+        fun inlineInto(line: String) {
+            var last = 0
+            for (m in inline.findAll(line)) {
+                sb.append(line, last, m.range.first)
+                val start = sb.length
+                val g = m.groups
+                when {
+                    g[1] != null -> { sb.append(g[1]!!.value); bold.add(start until sb.length) }
+                    g[2] != null -> { sb.append(g[2]!!.value); mono.add(start until sb.length) }
+                    g[3] != null -> { sb.append(g[3]!!.value); strike.add(start until sb.length) }
+                    g[4] != null -> { sb.append(g[4]!!.value); links.add((start until sb.length) to g[5]!!.value) }
+                    g[6] != null -> { sb.append(g[6]!!.value); italic.add(start until sb.length) }
+                    else -> { sb.append(g[7]!!.value); italic.add(start until sb.length) }
+                }
+                last = m.range.last + 1
             }
-            last = m.range.last + 1
+            sb.append(line, last, line.length)
         }
-        sb.append(raw, last, raw.length)
-        return Styled(sb.toString(), bold, mono)
+
+        val lines = raw.split('\n')
+        lines.forEachIndexed { i, line ->
+            val start = sb.length
+            when {
+                ruleRe.matches(line) -> { sb.append("─".repeat(18)); rules.add(start until sb.length) }
+                headingRe.matches(line) -> {
+                    val m = headingRe.find(line)!!
+                    inlineInto(m.groupValues[2].trimEnd('#', ' '))
+                    if (sb.length > start) headings.add((start until sb.length) to m.groupValues[1].length)
+                }
+                line.startsWith(">") -> {
+                    inlineInto(line.removePrefix(">").trimStart())
+                    if (sb.length > start) quotes.add(start until sb.length)
+                }
+                bulletRe.matches(line) -> {
+                    sb.append("•  "); inlineInto(bulletRe.find(line)!!.groupValues[1])
+                    items.add(start until sb.length)
+                }
+                numberRe.matches(line) -> {
+                    val m = numberRe.find(line)!!
+                    sb.append(m.groupValues[1]).append(". "); inlineInto(m.groupValues[2])
+                    items.add(start until sb.length)
+                }
+                else -> inlineInto(line)
+            }
+            if (i < lines.lastIndex) sb.append('\n')
+        }
+        return Styled(sb.toString(), bold, mono, italic, strike, headings, quotes, items, links, rules)
     }
 }

@@ -32,14 +32,16 @@ object AssistantRunner {
         ChatHistory.onChanged?.invoke()
         activeJob = scope.launch {
             try {
+                val started = System.currentTimeMillis()
+                val repo = AssistantRepository(app, BuildConfig.GROQ_API_KEY)
                 val answer = try {
-                    AssistantRepository(app, BuildConfig.GROQ_API_KEY).handle(text, fromVoice = true)
+                    repo.handle(text, fromVoice = true)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     FriendlyError.text(e)
                 }
-                ChatHistory.append(app, "assistant", answer, chatId)
+                ChatHistory.append(app, "assistant", answer, chatId, repo.lastMeta(answer, System.currentTimeMillis() - started))
                 ChatHistory.onChanged?.invoke()
                 // Голосовая команда вне экрана чата: отвечаем голосом
                 Speaker.speak(app, answer)

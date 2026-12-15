@@ -6,7 +6,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-data class ChatMessage(val role: String, val text: String, val timestamp: Long)
+/** Сообщение чата. edited — пользователь его изменил; meta — как понят запрос и что сделано (JSON, для строки под ответом). */
+data class ChatMessage(val role: String, val text: String, val timestamp: Long, val edited: Boolean = false, val meta: String = "")
 
 data class ChatInfo(val id: String, val title: String, val updated: Long, val empty: Boolean)
 
@@ -105,14 +106,53 @@ object ChatHistory {
 
     /** Дописывает сообщение. chatId нужен, если ответ приходит позже и пользователь мог переключить чат. */
     @Synchronized
-    fun append(context: Context, role: String, text: String, chatId: String? = null): List<ChatMessage> {
+    fun append(context: Context, role: String, text: String, chatId: String? = null, meta: String = ""): List<ChatMessage> {
         val id = chatId?.takeIf { file(context, it).exists() } ?: currentId(context)
         val (title, messages) = readChat(context, id) ?: (DEFAULT_TITLE to emptyList<ChatMessage>())
-        val updated = (messages + ChatMessage(role, text, System.currentTimeMillis())).takeLast(MAX_MESSAGES)
+        // Время строго растёт: по нему находим сообщение для правки и оценки
+        val ts = maxOf(System.currentTimeMillis(), (messages.lastOrNull()?.timestamp ?: 0L) + 1)
+        val updated = (messages + ChatMessage(role, text, ts, meta = meta)).takeLast(MAX_MESSAGES)
         val newTitle =
             if (role == "user" && title == DEFAULT_TITLE && messages.none { it.role == "user" }) makeTitle(text) else title
         writeChat(context, id, newTitle, updated)
         return updated
+    }
+
+    // ---------------------------------------------------------------- правка (чистая логика + запись)
+
+    /** Заменить текст сообщения и убрать всё после него (ответы на старую версию). null — сообщения нет. */
+    fun editedList(messages: List<ChatMessage>, timestamp: Long, newText: String): List<ChatMessage>? {
+        val i = messages.indexOfFirst { it.timestamp == timestamp }
+        if (i < 0 || messages[i].role != "user") return null
+        return messages.take(i) + messages[i].copy(text = newText, edited = messages[i].edited || messages[i].text != newText)
+    }
+
+    /** Для «Ответить заново»: всё до ответа (включая вопрос), сам ответ и то, что после, убрано. null — ответа нет. */
+    fun beforeAnswer(messages: List<ChatMessage>, timestamp: Long): Pair<List<ChatMessage>, ChatMessage>? {
+        val i = messages.indexOfFirst { it.timestamp == timestamp }
+        if (i < 0 || messages[i].role != "assistant") return null
+        val q = (i - 1 downTo 0).firstOrNull { messages[it].role == "user" } ?: return null
+        return messages.take(q + 1) to messages[q]
+    }
+
+    /** Сколько сообщений идёт после данного. */
+    fun countAfter(messages: List<ChatMessage>, timestamp: Long): Int {
+        val i = messages.indexOfFirst { it.timestamp == timestamp }
+        return if (i < 0) 0 else messages.size - i - 1
+    }
+
+    @Synchronized
+    fun replaceAll(context: Context, chatId: String, messages: List<ChatMessage>) {
+        val (title, _) = readChat(context, chatId) ?: (DEFAULT_TITLE to emptyList<ChatMessage>())
+        writeChat(context, chatId, title, messages)
+        // Сводка могла включать удалённое — пусть соберётся заново
+        summaryFile(context, chatId).delete()
+    }
+
+    @Synchronized
+    fun deleteMessage(context: Context, chatId: String, timestamp: Long) {
+        val (title, messages) = readChat(context, chatId) ?: return
+        writeChat(context, chatId, title, messages.filter { it.timestamp != timestamp })
     }
 
     @Synchronized
@@ -167,7 +207,7 @@ object ChatHistory {
             val array = o.optJSONArray("messages") ?: JSONArray()
             val messages = (0 until array.length()).map { i ->
                 val m = array.getJSONObject(i)
-                ChatMessage(m.optString("role"), m.optString("text"), m.optLong("timestamp"))
+                ChatMessage(m.optString("role"), m.optString("text"), m.optLong("timestamp"), m.optBoolean("edited", false), m.optString("meta", ""))
             }
             o.optString("title", DEFAULT_TITLE) to messages
         } catch (e: Exception) {
@@ -182,6 +222,8 @@ object ChatHistory {
                 put("role", m.role)
                 put("text", m.text)
                 put("timestamp", m.timestamp)
+                if (m.edited) put("edited", true)
+                if (m.meta.isNotEmpty()) put("meta", m.meta)
             })
         }
         val o = JSONObject().apply {

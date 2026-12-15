@@ -141,6 +141,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        adapter.onLongPress = { m -> showMessageMenu(m) }
+        adapter.onMeta = { m -> showWhy(m) }
+        adapter.onChip = { p -> if (!busy) sendPrompt(p) }
+        setupSearch()
+        setupScrollDown()
+        findViewById<TextView>(R.id.editCancel).setOnClickListener { cancelEdit() }
+
         val settingsPrefs = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
         findViewById<ImageButton>(R.id.attachButton).apply {
             visibility = if (settingsPrefs.getBoolean("attachments_enabled", true)) View.VISIBLE else View.GONE
@@ -207,7 +214,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<TextView>(R.id.appVersion).text = "V${BuildConfig.VERSION_NAME} · ${BuildConfig.BUILD_TAG}"
+        findViewById<TextView>(R.id.appVersion).apply {
+            text = "V${BuildConfig.VERSION_NAME}"
+            setOnLongClickListener { Toast.makeText(this@MainActivity, "Сборка: ${BuildConfig.BUILD_TAG}", Toast.LENGTH_LONG).show(); true }
+        }
 
         WakeWordService.applyPhrase(this)
         findViewById<TextView>(R.id.privacySettings).setOnClickListener {
@@ -250,7 +260,8 @@ class MainActivity : AppCompatActivity() {
         sendButton.setOnClickListener {
             val prompt = input.text.toString().trim()
             if (prompt.isEmpty()) return@setOnClickListener
-            sendPrompt(prompt)
+            val edit = editingTs
+            if (edit != null) { cancelEdit(keepText = true); sendPrompt(prompt, editTs = edit) } else sendPrompt(prompt)
         }
 
         // Долгое нажатие: разговор голосом без кнопок, ассистента можно перебивать
@@ -416,7 +427,198 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (drawer.isDrawerOpen(android.view.Gravity.START)) drawer.closeDrawers() else super.onBackPressed()
+        when {
+            drawer.isDrawerOpen(android.view.Gravity.START) -> drawer.closeDrawers()
+            editingTs != null -> cancelEdit()
+            findViewById<View>(R.id.searchBar).visibility == View.VISIBLE -> closeSearch()
+            else -> super.onBackPressed()
+        }
+    }
+
+    // ---------------------------------------------------------------- действия с сообщениями
+
+    /** Время сообщения, которое сейчас правим; null — обычный ввод. */
+    private var editingTs: Long? = null
+
+    private fun showMessageMenu(m: ChatMessage) {
+        val mine = m.role == "user"
+        val plain = VisualSpec.plain(m.text)
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        if (mine) {
+            actions += "✏️  Изменить" to { startEdit(m) }
+            actions += "🔁  Повторить запрос" to { if (!busy) sendPrompt(m.text) }
+        } else {
+            actions += "🔄  Ответить заново" to { regenerate(m) }
+            actions += "🔊  Озвучить" to { Speaker.speak(applicationContext, plain) }
+            if (m.meta.isNotBlank()) actions += "🧠  Почему так?" to { showWhy(m) }
+        }
+        actions += "📋  Копировать" to {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Assistant", m.text))
+            Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
+        }
+        actions += "🔤  Выделить текст" to { showSelectable(plain) }
+        actions += "📤  Поделиться" to {
+            try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, plain), "Поделиться")) } catch (_: Exception) {}
+        }
+        actions += "🗑  Удалить" to { confirmDeleteMessage(m) }
+
+        val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(this)
+        val dp = resources.displayMetrics.density
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(0, (8 * dp).toInt(), 0, (16 * dp).toInt())
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.chat_surface))
+        }
+        box.addView(TextView(this).apply {
+            text = plain.replace('\n', ' ').take(120)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.chat_text_dim))
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), (10 * dp).toInt())
+        })
+        actions.forEach { (label, act) ->
+            box.addView(TextView(this).apply {
+                text = label
+                textSize = 16f
+                setTextColor(ContextCompat.getColor(this@MainActivity, if (label.contains("Удалить")) android.R.color.holo_red_light else R.color.chat_text))
+                setPadding((20 * dp).toInt(), (13 * dp).toInt(), (20 * dp).toInt(), (13 * dp).toInt())
+                val tv = android.util.TypedValue(); theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true); setBackgroundResource(tv.resourceId)
+                setOnClickListener { sheet.dismiss(); act() }
+            })
+        }
+        sheet.setContentView(box)
+        sheet.show()
+    }
+
+    private fun showSelectable(text: String) {
+        val dp = resources.displayMetrics.density
+        val tv = TextView(this).apply {
+            this.text = text; setTextIsSelectable(true); textSize = 16f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.chat_text))
+            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), (12 * dp).toInt())
+        }
+        AlertDialog.Builder(this).setTitle("Выдели нужное").setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Готово", null).show()
+    }
+
+    private fun showWhy(m: ChatMessage) {
+        val meta = AnswerMeta.parse(m.meta) ?: return
+        val last = adapter.messages().lastOrNull()?.timestamp == m.timestamp
+        val b = AlertDialog.Builder(this).setTitle("Как я понял").setMessage(AnswerMeta.details(meta)).setPositiveButton("Понятно", null)
+        if (last) b.setNeutralButton("Не то") { _, _ -> if (!busy) sendPrompt("не то") }
+        b.show()
+    }
+
+    private fun confirmDeleteMessage(m: ChatMessage) {
+        AlertDialog.Builder(this).setTitle("Удалить сообщение?")
+            .setMessage(VisualSpec.plain(m.text).take(160))
+            .setPositiveButton("Удалить") { _, _ ->
+                if (busy) { Toast.makeText(this, "Подожди ответа ассистента", Toast.LENGTH_SHORT).show(); return@setPositiveButton }
+                ChatHistory.deleteMessage(applicationContext, ChatHistory.currentId(applicationContext), m.timestamp)
+                adapter.remove(m.timestamp)
+                updateEmptyState()
+            }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun startEdit(m: ChatMessage) {
+        if (busy) { Toast.makeText(this, "Подожди ответа ассистента", Toast.LENGTH_SHORT).show(); return }
+        editingTs = m.timestamp
+        findViewById<TextView>(R.id.editBannerText).text = m.text
+        findViewById<View>(R.id.editBanner).visibility = View.VISIBLE
+        input.setText(m.text)
+        input.setSelection(input.text.length)
+        input.requestFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input, 0)
+    }
+
+    private fun cancelEdit(keepText: Boolean = false) {
+        editingTs = null
+        findViewById<View>(R.id.editBanner).visibility = View.GONE
+        if (!keepText) input.setText("")
+    }
+
+    /** «Ответить заново»: убираем ответ (и то, что после) и задаём тот же вопрос. */
+    private fun regenerate(m: ChatMessage) {
+        if (busy) return
+        val list = ChatHistory.load(applicationContext)
+        val after = ChatHistory.countAfter(list, m.timestamp)
+        val go = { sendPrompt("", regenerateTs = m.timestamp) }
+        if (after > 0) AlertDialog.Builder(this).setTitle("Ответить заново?")
+            .setMessage("Сообщения после этого ответа ($after) уберутся.")
+            .setPositiveButton("Да") { _, _ -> go() }.setNegativeButton("Отмена", null).show()
+        else go()
+    }
+
+    // ---------------------------------------------------------------- поиск и прокрутка
+
+    private var searchHits: List<Long> = emptyList()
+    private var searchPos = 0
+
+    private fun setupSearch() {
+        val bar = findViewById<View>(R.id.searchBar)
+        val field = findViewById<EditText>(R.id.searchField)
+        val count = findViewById<TextView>(R.id.searchCount)
+        fun go(delta: Int) {
+            if (searchHits.isEmpty()) { count.text = if (field.text.isBlank()) "" else "0"; return }
+            searchPos = (searchPos + delta + searchHits.size) % searchHits.size
+            count.text = "${searchPos + 1}/${searchHits.size}"
+            val pos = adapter.positionOf(searchHits[searchPos])
+            if (pos >= 0) (messageList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(pos, (80 * resources.displayMetrics.density).toInt())
+        }
+        findViewById<ImageButton>(R.id.searchButton).setOnClickListener {
+            if (bar.visibility == View.VISIBLE) { closeSearch(); return@setOnClickListener }
+            bar.visibility = View.VISIBLE
+            field.requestFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(field, 0)
+        }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val q = s?.toString()?.trim().orEmpty()
+                adapter.highlight = if (q.length >= 2) q else ""
+                searchHits = if (q.length < 2) emptyList() else adapter.messages().filter { ChatRows.matches(VisualSpec.plain(it.text), q).isNotEmpty() }.map { it.timestamp }
+                searchPos = searchHits.size  // первый шаг — к последнему совпадению
+                go(-1)
+            }
+        })
+        findViewById<TextView>(R.id.searchUp).setOnClickListener { go(-1) }
+        findViewById<TextView>(R.id.searchDown).setOnClickListener { go(1) }
+        findViewById<TextView>(R.id.searchClose).setOnClickListener { closeSearch() }
+    }
+
+    private fun closeSearch() {
+        findViewById<EditText>(R.id.searchField).setText("")
+        findViewById<View>(R.id.searchBar).visibility = View.GONE
+        adapter.highlight = ""
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
+    }
+
+    private var unseen = 0
+
+    private fun setupScrollDown() {
+        val btn = findViewById<TextView>(R.id.scrollDownButton)
+        btn.setOnClickListener { unseen = 0; scrollToEnd() }
+        messageList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                val atEnd = !rv.canScrollVertically(1)
+                if (atEnd) unseen = 0
+                btn.text = if (unseen > 0) "↓ $unseen" else "↓"
+                btn.visibility = if (atEnd) View.GONE else View.VISIBLE
+            }
+        })
+    }
+
+    /** Новое сообщение: если лента прокручена вверх — не дёргаем, а считаем на кнопке «вниз». */
+    private fun addAndFollow(m: ChatMessage, force: Boolean = false) {
+        val atEnd = !messageList.canScrollVertically(1)
+        adapter.add(m)
+        if (atEnd || force) scrollToEnd() else {
+            unseen++
+            findViewById<TextView>(R.id.scrollDownButton).apply { text = "↓ $unseen"; visibility = View.VISIBLE }
+        }
     }
 
     private fun scrollToEnd() {
@@ -614,34 +816,59 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun sendPrompt(prompt: String, fromVoice: Boolean = false) {
+    /**
+     * Отправить просьбу. editTs — заменить своё прошлое сообщение (ответы после него уберутся);
+     * regenerateTs — ответить заново на вопрос перед этим ответом.
+     */
+    private fun sendPrompt(prompt: String, fromVoice: Boolean = false, editTs: Long? = null, regenerateTs: Long? = null) {
         if (busy) return
         Speaker.stop()
-        input.setText("")
         val chatId = ChatHistory.currentId(applicationContext)
-        ChatHistory.append(applicationContext, "user", prompt, chatId)
+        var text = prompt
+        when {
+            editTs != null -> {
+                input.setText("")
+                val list = ChatHistory.load(applicationContext, chatId)
+                val edited = ChatHistory.editedList(list, editTs, prompt)
+                if (edited == null) { sendPrompt(prompt, fromVoice); return }
+                ChatHistory.replaceAll(applicationContext, chatId, edited)
+                adapter.setAll(edited)
+            }
+            regenerateTs != null -> {
+                val list = ChatHistory.load(applicationContext, chatId)
+                val (kept, question) = ChatHistory.beforeAnswer(list, regenerateTs) ?: return
+                ChatHistory.replaceAll(applicationContext, chatId, kept)
+                adapter.setAll(kept)
+                text = question.text
+            }
+            else -> {
+                input.setText("")
+                val updated = ChatHistory.append(applicationContext, "user", prompt, chatId)
+                adapter.add(updated.last())
+            }
+        }
         chatTitle.text = ChatHistory.currentTitle(applicationContext)
-        adapter.add(ChatMessage("user", prompt, System.currentTimeMillis()))
         adapter.showTyping()
         updateEmptyState()
         scrollToEnd()
 
         busy = true
         setControlsEnabled(false)
+        val started = System.currentTimeMillis()
 
         uiScope.launch {
             val answer = try {
-                repository.handle(prompt, fromVoice)
+                repository.handle(text, fromVoice)
             } catch (e: Exception) {
                 FriendlyError.text(e)
             }
-            ChatHistory.append(applicationContext, "assistant", answer, chatId)
+            val meta = repository.lastMeta(answer, System.currentTimeMillis() - started)
+            val saved = ChatHistory.append(applicationContext, "assistant", answer, chatId, meta)
             // Спросили голосом — отвечаем голосом, даже если озвучка текстовых ответов выключена
             // Объяснение на доске по шагам сразу открываем окном: доска сама озвучивает шаги
             val board = VisualSpec.firstBoard(answer)
             if (board == null && (fromVoice || Speaker.enabled(applicationContext))) Speaker.speak(applicationContext, answer)
-            adapter.add(ChatMessage("assistant", answer, System.currentTimeMillis()))
-            scrollToEnd()
+            if (chatId == ChatHistory.currentId(applicationContext)) addAndFollow(saved.last(), force = true) else adapter.hideTyping()
             if (board != null && !isFinishing) {
                 if (fromVoice && !Speaker.enabled(applicationContext)) getSharedPreferences("assistant_prefs", MODE_PRIVATE).edit().putBoolean("board_voice", true).apply()
                 try { BoardDialog.show(this@MainActivity, board) } catch (_: Exception) {}
@@ -714,8 +941,7 @@ class MainActivity : AppCompatActivity() {
                     "Не получилось добавить файл: ${e.message}"
                 }
             }
-            ChatHistory.append(applicationContext, "assistant", message)
-            adapter.add(ChatMessage("assistant", message, System.currentTimeMillis()))
+            addAndFollow(ChatHistory.append(applicationContext, "assistant", message).last(), force = true)
             updateEmptyState()
             scrollToEnd()
         }

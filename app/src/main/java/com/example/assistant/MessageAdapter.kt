@@ -9,14 +9,21 @@ import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.format.DateFormat
+import android.text.method.LinkMovementMethod
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.QuoteSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
+import android.text.style.URLSpan
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -25,13 +32,28 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import java.util.Date
 
-/** Сообщения чата: свои справа, ответы слева, блоки кода отдельными окошками, «печатает…» точками. */
+/**
+ * Сообщения чата: свои справа, ответы слева, разделители дней, разметка (заголовки, списки, цитаты, ссылки),
+ * блоки кода и наглядные блоки, строка «как понял» и подсказки-продолжения под последним ответом,
+ * долгое нажатие — меню (изменить, ответить заново, удалить…), подсветка поиска, «печатает…» точками.
+ */
 class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val items = ArrayList<ChatMessage>()
+    private var rows: List<ChatRows.Row> = emptyList()
 
     /** 👍/👎 под ответом ассистента — награда или наказание в его опыт. */
     var onRate: ((ChatMessage, Double) -> Unit)? = null
+    /** Долгое нажатие на сообщение — меню действий. */
+    var onLongPress: ((ChatMessage) -> Unit)? = null
+    /** Нажатие на строку «как понял». */
+    var onMeta: ((ChatMessage) -> Unit)? = null
+    /** Нажатие на подсказку-продолжение: отправить её. */
+    var onChip: ((String) -> Unit)? = null
+    /** Что подсвечивать (поиск по чату). */
+    var highlight: String = ""
+        set(v) { field = v; notifyDataSetChanged() }
+
     private val rated = HashMap<Long, Double>()
     private var typing = false
     private var animateFrom = Int.MAX_VALUE
@@ -39,71 +61,119 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private class MessageHolder(view: View) : RecyclerView.ViewHolder(view) {
         val bubble: LinearLayout = view.findViewById(R.id.bubble)
         val content: LinearLayout = view.findViewById(R.id.content)
+        val meta: TextView = view.findViewById(R.id.metaText)
         val time: TextView = view.findViewById(R.id.timeText)
         val copy: ImageButton = view.findViewById(R.id.copyButton)
+        val chipsScroll: HorizontalScrollView = view.findViewById(R.id.chipsScroll)
+        val chips: LinearLayout = view.findViewById(R.id.chips)
     }
+
+    private class DayHolder(val label: TextView) : RecyclerView.ViewHolder(label)
 
     private class TypingHolder(view: View) : RecyclerView.ViewHolder(view) {
         val dots: List<View> = listOf(R.id.dot1, R.id.dot2, R.id.dot3).map { view.findViewById(it) }
         var animators: List<ObjectAnimator> = emptyList()
     }
 
+    private fun rebuild() { rows = ChatRows.rows(items, System.currentTimeMillis()) }
+
+    fun messages(): List<ChatMessage> = items
+
     fun setAll(messages: List<ChatMessage>) {
         items.clear()
         items.addAll(messages)
         typing = false
         animateFrom = Int.MAX_VALUE
+        rebuild()
         notifyDataSetChanged()
     }
 
     fun add(message: ChatMessage) {
         hideTyping()
         items.add(message)
-        animateFrom = items.size - 1
-        notifyItemInserted(items.size - 1)
+        val before = rows.size
+        rebuild()
+        animateFrom = rows.lastIndex
+        notifyItemRangeInserted(before, rows.size - before)
+        // У прошлого ответа убираем подсказки — они только у последнего
+        if (before > 0) notifyItemChanged(before - 1)
     }
+
+    fun remove(timestamp: Long) {
+        val i = items.indexOfFirst { it.timestamp == timestamp }
+        if (i < 0) return
+        items.removeAt(i)
+        rebuild()
+        notifyDataSetChanged()
+    }
+
+    /** Позиция сообщения в ленте (для прокрутки к найденному). */
+    fun positionOf(timestamp: Long): Int = rows.indexOfFirst { it is ChatRows.Row.Msg && items[it.index].timestamp == timestamp }
 
     fun showTyping() {
         if (typing) return
         typing = true
-        notifyItemInserted(items.size)
+        notifyItemInserted(rows.size)
     }
 
     fun hideTyping() {
         if (!typing) return
         typing = false
-        notifyItemRemoved(items.size)
+        notifyItemRemoved(rows.size)
     }
 
-    override fun getItemCount() = items.size + if (typing) 1 else 0
+    override fun getItemCount() = rows.size + if (typing) 1 else 0
 
-    override fun getItemViewType(position: Int) = if (position < items.size) 0 else 1
+    override fun getItemViewType(position: Int) = when {
+        position >= rows.size -> 1
+        rows[position] is ChatRows.Row.Day -> 2
+        else -> 0
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
-        return if (viewType == 1) {
-            TypingHolder(inflater.inflate(R.layout.item_typing, parent, false))
-        } else {
-            MessageHolder(inflater.inflate(R.layout.item_message, parent, false))
+        return when (viewType) {
+            1 -> TypingHolder(inflater.inflate(R.layout.item_typing, parent, false))
+            2 -> {
+                val c = parent.context
+                val d = c.resources.displayMetrics.density
+                DayHolder(TextView(c).apply {
+                    layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    setTextColor(ContextCompat.getColor(c, R.color.chat_text_dim))
+                    setPadding(0, (12 * d).toInt(), 0, (6 * d).toInt())
+                    typeface = Typeface.DEFAULT_BOLD
+                })
+            }
+            else -> MessageHolder(inflater.inflate(R.layout.item_message, parent, false))
         }
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        if (holder is TypingHolder) {
-            bindTyping(holder)
-            return
+        when (holder) {
+            is TypingHolder -> { bindTyping(holder); return }
+            is DayHolder -> { holder.label.text = (rows[position] as ChatRows.Row.Day).label; return }
         }
         holder as MessageHolder
         val context = holder.itemView.context
-        val m = items[position]
+        val d = context.resources.displayMetrics.density
+        val index = (rows[position] as ChatRows.Row.Msg).index
+        val m = items[index]
         val mine = m.role == "user"
         val maxWidth = (context.resources.displayMetrics.widthPixels * 0.84f).toInt()
         val pad = holder.bubble.paddingStart + holder.bubble.paddingEnd
         val textColor = ContextCompat.getColor(context, if (mine) R.color.chat_on_bubble_user else R.color.chat_text)
         val dim = ContextCompat.getColor(context, if (mine) R.color.chat_on_bubble_user else R.color.chat_text_dim)
+        val longPress = View.OnLongClickListener { onLongPress?.invoke(m); true }
+
+        // Подряд от одной стороны — плотнее
+        val sameAsPrev = index > 0 && items[index - 1].role == m.role && position > 0 && rows[position - 1] is ChatRows.Row.Msg
+        holder.itemView.setPadding(0, ((if (sameAsPrev) 2 else 7) * d).toInt(), 0, (1 * d).toInt())
 
         holder.bubble.setBackgroundResource(if (mine) R.drawable.bubble_user else R.drawable.bubble_assistant)
-        (holder.bubble.layoutParams as FrameLayout.LayoutParams).gravity = if (mine) Gravity.END else Gravity.START
+        (holder.bubble.layoutParams as LinearLayout.LayoutParams).gravity = if (mine) Gravity.END else Gravity.START
+        (holder.chipsScroll.layoutParams as LinearLayout.LayoutParams).gravity = if (mine) Gravity.END else Gravity.START
 
         holder.content.removeAllViews()
         val segments = MessageParser.split(m.text)
@@ -114,7 +184,7 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         val inflater = LayoutInflater.from(context)
         for (seg in segments) {
             when (seg) {
-                is Segment.Text -> holder.content.addView(textView(context, seg.text, textColor, maxWidth - pad))
+                is Segment.Text -> holder.content.addView(textView(context, seg.text, textColor, dim, maxWidth - pad).apply { setOnLongClickListener(longPress) })
                 is Segment.Code -> {
                     // Наглядный блок: рисуем сами; если JSON не разобрался — показываем как код
                     val visual = if (seg.lang in VisualSpec.langs || (seg.lang.isEmpty() && seg.code.trimStart().startsWith("{\"type\""))) VisualSpec.parse(seg.code) else null
@@ -148,14 +218,24 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             }
         }
 
+        // Как понял и что сделал
+        val meta = if (mine) null else AnswerMeta.parse(m.meta)
+        val metaLine = meta?.let { AnswerMeta.line(it) }.orEmpty()
+        holder.meta.visibility = if (metaLine.isNotBlank()) View.VISIBLE else View.GONE
+        holder.meta.text = if (metaLine.isNotBlank()) "🧠 $metaLine" else ""
+        holder.meta.setTextColor(dim)
+        holder.meta.alpha = 0.85f
+        holder.meta.setOnClickListener { onMeta?.invoke(m) }
+
         holder.time.setTextColor(dim)
         holder.time.alpha = 0.7f
-        holder.time.text = DateFormat.getTimeFormat(context).format(Date(m.timestamp))
+        val time = DateFormat.getTimeFormat(context).format(Date(m.timestamp))
+        holder.time.text = if (m.edited) "изменено · $time" else time
         holder.copy.visibility = if (mine) View.GONE else View.VISIBLE
         // Оценка ответа: 👍 — так правильно, 👎 — не то (учится, дважды «не то» не повторяет)
         val row = holder.time.parent as LinearLayout
         for (i in row.childCount - 1 downTo 0) if (row.getChildAt(i).tag == "rate") row.removeViewAt(i)
-        if (!mine && position > 0 && onRate != null) {
+        if (!mine && index > 0 && onRate != null) {
             val chosen = rated[m.timestamp]
             listOf("👍" to 1.0, "👎" to -1.0).forEach { (icon, value) ->
                 row.addView(TextView(context).apply {
@@ -172,7 +252,23 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             }
         }
         holder.copy.setOnClickListener { copy(context, m.text, "Сообщение скопировано") }
-        holder.itemView.setOnLongClickListener { copy(context, m.text, "Сообщение скопировано"); true }
+        holder.itemView.setOnLongClickListener(longPress)
+        holder.bubble.setOnLongClickListener(longPress)
+
+        // Подсказки — только под последним ответом
+        holder.chips.removeAllViews()
+        val chips = if (!mine && index == items.lastIndex && !typing) meta?.chips.orEmpty() else emptyList()
+        holder.chipsScroll.visibility = if (chips.isEmpty()) View.GONE else View.VISIBLE
+        chips.forEach { (label, prompt) ->
+            holder.chips.addView(TextView(context).apply {
+                text = label
+                textSize = 13.5f
+                setTextColor(ContextCompat.getColor(context, R.color.chat_accent))
+                setBackgroundResource(R.drawable.chip_bg)
+                setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
+                setOnClickListener { onChip?.invoke(prompt) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = (8 * d).toInt() })
+        }
 
         // Новое сообщение плавно выезжает снизу
         if (position == animateFrom) {
@@ -186,26 +282,35 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         }
     }
 
-    private fun textView(context: Context, raw: String, color: Int, maxWidth: Int): TextView {
+    private fun textView(context: Context, raw: String, color: Int, dim: Int, maxWidth: Int): TextView {
+        val d = context.resources.displayMetrics.density
         val styled = MessageParser.styled(raw)
         val sb = SpannableStringBuilder(styled.text)
-        styled.bold.forEach { sb.setSpan(StyleSpan(Typeface.BOLD), it.first, it.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-        styled.mono.forEach {
-            sb.setSpan(TypefaceSpan("monospace"), it.first, it.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sb.setSpan(BackgroundColorSpan(0x33808098), it.first, it.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
+        // Голые адреса — ссылки (до своих ссылок: Linkify убирает прежние)
+        android.text.util.Linkify.addLinks(sb, android.text.util.Linkify.WEB_URLS)
+        fun span(what: Any, r: IntRange) { if (r.first >= 0 && r.last < sb.length && r.first <= r.last) sb.setSpan(what, r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        styled.bold.forEach { span(StyleSpan(Typeface.BOLD), it) }
+        styled.italic.forEach { span(StyleSpan(Typeface.ITALIC), it) }
+        styled.strike.forEach { span(StrikethroughSpan(), it) }
+        styled.mono.forEach { span(TypefaceSpan("monospace"), it); span(BackgroundColorSpan(0x33808098), it) }
+        styled.headings.forEach { (r, level) -> span(StyleSpan(Typeface.BOLD), r); span(RelativeSizeSpan(when (level) { 1 -> 1.3f; 2 -> 1.18f; else -> 1.08f }), r) }
+        styled.quotes.forEach { span(QuoteSpan(dim), it); span(ForegroundColorSpan(dim), it) }
+        styled.items.forEach { span(LeadingMarginSpan.Standard((4 * d).toInt(), (18 * d).toInt()), it) }
+        styled.links.forEach { (r, url) -> span(URLSpan(url), r) }
+        styled.rules.forEach { span(ForegroundColorSpan(dim), it) }
+        // Поиск по чату
+        ChatRows.matches(styled.text, highlight).forEach { span(BackgroundColorSpan(0x88FFD166.toInt()), it) }
         return TextView(context).apply {
             text = sb
             setTextColor(color)
             setLinkTextColor(color)
             textSize = context.getSharedPreferences("assistant_prefs", Context.MODE_PRIVATE).getInt("chat_text_size", 16).coerceIn(13, 23).toFloat()
-            setLineSpacing(0f, 1.12f)
-            setTextIsSelectable(true)
+            setLineSpacing(0f, 1.14f)
+            // Ссылки нажимаются; выделить текст — «Выделить текст» в меню по долгому нажатию
+            movementMethod = LinkMovementMethod.getInstance()
             this.maxWidth = maxWidth
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }.also { android.text.util.Linkify.addLinks(it, android.text.util.Linkify.WEB_URLS) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
     }
 
     private fun copy(context: Context, text: String, message: String) {

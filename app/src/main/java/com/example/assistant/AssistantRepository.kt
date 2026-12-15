@@ -106,6 +106,18 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     private val toolsUsed = ArrayList<String>()
     /** Что сделано в этой просьбе, с аргументами: следующая реплика может сослаться («выключи», «ему»). */
     private val callsUsed = ArrayList<FollowUp.Call>()
+    // Для строки «как понял» под ответом
+    private var metaValid = false
+    private var lastEffective = ""
+    private var lastFollowed = false
+    private var lastFailed = false
+
+    /** Как понята последняя просьба и что сделано (JSON для ChatMessage.meta); "" — нечего показать (ответ на «да/нет»). */
+    fun lastMeta(answer: String, ms: Long): String = if (!metaValid) "" else try {
+        AnswerMeta.build(route.ifBlank { "model" }, routeDetail, callsUsed, ms, if (lastFollowed) lastEffective else "",
+            AnswerMeta.chips(lastEffective, route.ifBlank { "model" }, callsUsed, answer, lastFailed))
+    } catch (_: Exception) { "" }
+
     /** Как понята короткая реплика (продолжение разговора) — подсказка модели. */
     private var followNote: String? = null
     private fun followOn() = context.getSharedPreferences("assistant_prefs", android.content.Context.MODE_PRIVATE).getBoolean("follow_on", true)
@@ -132,6 +144,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
     suspend fun handle(prompt: String, fromVoice: Boolean = false): String {
         currentPrompt = prompt
+        metaValid = false
         val now0 = System.currentTimeMillis()
         // Продолжение разговора: «выключи» после «включи вайфай», «нет, папе» после «позвони маме»
         val follow = if (followOn()) try { FollowUp.resolve(prompt, dialogTurns(prompt), now0) } catch (_: Exception) { null } else null
@@ -242,6 +255,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         val failed = Lessons.looksFailed(raw)
         if (failed) Lessons.add(context, "fail", effective, raw)
         remember(chatId, FollowUp.Turn(effective, now0, route.ifBlank { "model" }, callsUsed.toList(), !failed))
+        metaValid = true; lastEffective = effective; lastFailed = failed
+        lastFollowed = follow?.kind == FollowUp.Kind.REWRITE && TextMatch.normalize(effective) != TextMatch.normalize(prompt)
         // Короткую реплику дополнил прошлым — говорим, как понял (ошибку сразу видно)
         if (follow?.kind == FollowUp.Kind.REWRITE && TextMatch.normalize(effective) != TextMatch.normalize(prompt)) raw += "\n(понял как «$effective»)"
         var suggestion = ""

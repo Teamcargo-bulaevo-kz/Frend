@@ -524,3 +524,12 @@ This file is the persistent handoff point for every work session on this reposit
 - `AssistantRepository.handle`: продолжение до разбора, поправка «нет, X» не считается «нет» на вопрос; `handleInner(forceModel)` пропускает правила для продолжений, которые восстановит только модель; ответ дописывает «(понял как …)».
 - `LocalCommands`: «позвони ему», «открой его» → null. `Lessons`: «и ещё раз».
 Тесты: `FollowUpTest`. На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: план глобального пересмотра и чат (1.67)
+Владелец: «все функции пересмотри… рисовалку полноценной… общение, дизайн, информативность… редактировать отправленные сообщения… составь план и ТЗ». ТЗ: `docs/ТЗ-пересмотр-1.67-1.70.md` (чат → рисовалка → аудит → единый вид).
+- `ChatMessage` + `edited`, `meta` (в JSON чата необязательные поля, старые чаты читаются); `ChatHistory.editedList/beforeAnswer/countAfter/replaceAll/deleteMessage`; время сообщений строго растёт (по нему правка и оценки; раньше адаптер ставил своё время).
+- `AnswerMeta`: путь, сделанное, время, подсказки-продолжения; `AssistantRepository.lastMeta`; пишется MainActivity и AssistantRunner.
+- `MessageParser.styled`: заголовки, списки, курсив, зачёркнутый, цитаты, ссылки, разделитель (старые поля bold/mono как были).
+- `ChatRows` (разделители дней, поиск), `MessageAdapter` переписан: меню по долгому нажатию, строка «как понял», чипы, подсветка; `item_message.xml` (корень LinearLayout).
+- `MainActivity`: меню (BottomSheet), правка с плашкой, «ответить заново», поиск, «↓ N».
+Тесты: `ChatUxTest` (прогнаны локально на JVM-стенде вместе с `FollowUpTest`). На телефоне НЕ проверялось.
