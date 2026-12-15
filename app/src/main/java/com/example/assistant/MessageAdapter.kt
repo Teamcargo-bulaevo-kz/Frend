@@ -119,10 +119,10 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                     // Наглядный блок: рисуем сами; если JSON не разобрался — показываем как код
                     val visual = if (seg.lang in VisualSpec.langs || (seg.lang.isEmpty() && seg.code.trimStart().startsWith("{\"type\""))) VisualSpec.parse(seg.code) else null
                     if (visual != null) {
-                        val view = VisualView(context, visual).apply {
+                        // Графики формул — с ползунками прямо в чате, картинки — карточкой; нажатие — крупно и с касанием
+                        val view = InteractiveVisual.view(context, visual, onOpen = { VisualDialog.show(context, visual) }).apply {
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8; bottomMargin = 8 }
-                            setOnClickListener { VisualDialog.show(context, visual) }
-                            setOnLongClickListener { VisualDialog.save(context, visual); true }
+                            if (visual !is Visual.Picture) setOnLongClickListener { VisualDialog.save(context, visual); true }
                         }
                         holder.content.addView(view)
                         continue

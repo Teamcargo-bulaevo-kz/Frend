@@ -31,6 +31,12 @@ sealed class Visual {
     data class ItemList(override val title: String, val kind: String, val items: List<Item>) : Visual()
     data class Stat(val label: String, val value: String, val note: String = "", val color: String = "", val percent: Double? = null)
     data class Stats(override val title: String, val items: List<Stat>) : Visual()
+    /** Параметр формулы с ползунком. */
+    data class Param(val name: String, val value: Double, val min: Double, val max: Double, val step: Double)
+    /** График формулы (до 4 функций) с ползунками параметров: «a*sin(b*x)», x от xMin до xMax. */
+    data class Plot(override val title: String, val exprs: List<String>, val xMin: Double, val xMax: Double, val params: List<Param>) : Visual()
+    /** Картинка по запросу (фото из Википедии) с подписью. */
+    data class Picture(override val title: String, val query: String, val caption: String) : Visual()
     /** Рисунок фигурами в координатах w×h, как в Паскале: rect, circle, ellipse, line, arrow, text, poly. */
     /**
      * Фигура рисунка. n — координаты по типу фигуры, opt — необязательные числа (o, r, a1, a2, step, xmin…, from, to),
@@ -80,12 +86,62 @@ object VisualSpec {
                 "checklist", "plan", "todo" -> "check"; else -> type
             })
             "stats", "kpi", "cards", "tiles" -> stats(o, title)
+            "plot", "function", "func", "fplot", "formula", "график" -> plot(o, title)
+            "image", "photo", "img", "фото", "картинка" -> picture(o, title)
             "draw", "drawing", "canvas", "picture", "scheme" -> drawing(o, title)
             "board", "chalk", "доска" -> drawing(o, title, "chalk")
             "blueprint", "чертеж", "чертёж", "technical" -> drawing(o, title, "blueprint")
             else -> guess(o, title)
         }
     }
+
+    private fun num(a: Any?, def: Double): Double = (a as? Number)?.toDouble() ?: (a as? String)?.replace(',', '.')?.toDoubleOrNull() ?: def
+
+    /** График формулы: {"type":"plot","f":"a*sin(b*x)","x":[-10,10],"params":{"a":[1,0,5],"b":{"value":1,"min":0.1,"max":4}}}. */
+    private fun plot(o: JSONObject, title: String): Visual? {
+        val exprs = ArrayList<String>()
+        listOf("f", "expr", "y", "formula").forEach { k -> o.optString(k).takeIf { it.isNotBlank() }?.let { exprs += it } }
+        (o.optJSONArray("fs") ?: o.optJSONArray("functions") ?: o.optJSONArray("exprs"))?.let { a -> for (i in 0 until a.length()) a.optString(i).takeIf { it.isNotBlank() }?.let { exprs += it } }
+        val fs = exprs.map { it.trim().removePrefix("y=").removePrefix("y =").trim() }.distinct().take(4)
+        if (fs.isEmpty()) return null
+        val xr = o.optJSONArray("x") ?: o.optJSONArray("range")
+        var xMin = num(xr?.opt(0) ?: o.opt("xmin") ?: o.opt("xMin"), -10.0); var xMax = num(xr?.opt(1) ?: o.opt("xmax") ?: o.opt("xMax"), 10.0)
+        if (xMax <= xMin) { xMin = -10.0; xMax = 10.0 }
+        val params = ArrayList<Visual.Param>()
+        val po = o.optJSONObject("params")
+        po?.keys()?.forEach { name ->
+            val v = po.opt(name)
+            params += when (v) {
+                is JSONArray -> Visual.Param(name, num(v.opt(0), 1.0), num(v.opt(1), -5.0), num(v.opt(2), 5.0), num(v.opt(3), 0.0))
+                is JSONObject -> Visual.Param(name, num(v.opt("value"), 1.0), num(v.opt("min"), -5.0), num(v.opt("max"), 5.0), num(v.opt("step"), 0.0))
+                else -> Visual.Param(name, num(v, 1.0), -5.0, 5.0, 0.0)
+            }
+        }
+        o.optJSONArray("params")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { p ->
+            params += Visual.Param(p.optString("name"), p.optDouble("value", 1.0), p.optDouble("min", -5.0), p.optDouble("max", 5.0), p.optDouble("step", 0.0))
+        } }
+        // Буквы в формуле, которым не дали значение, — тоже ползунки (кроме x)
+        val known = params.map { it.name }.toSet()
+        fs.flatMap { Expr.variables(it) }.distinct().filter { it != "x" && it !in known && it.length == 1 }.forEach { params += Visual.Param(it, 1.0, -5.0, 5.0, 0.0) }
+        val fixed = params.filter { it.name.isNotBlank() }.map { p ->
+            val lo = minOf(p.min, p.max); val hi = maxOf(p.min, p.max).let { if (it == lo) lo + 1 else it }
+            p.copy(min = lo, max = hi, value = p.value.coerceIn(lo, hi))
+        }.distinctBy { it.name }.take(5)
+        return Visual.Plot(title, fs, xMin, xMax, fixed)
+    }
+
+    /** Картинка: {"type":"image","query":"Эйфелева башня","caption":"…"}. */
+    private fun picture(o: JSONObject, title: String): Visual? {
+        val q = o.optString("query", o.optString("q", o.optString("search", title))).trim()
+        if (q.isBlank()) return null
+        return Visual.Picture(title.ifBlank { q }, q.take(100), o.optString("caption", o.optString("text")).take(300))
+    }
+
+    fun plotJson(title: String, f: String, xMin: Double = -10.0, xMax: Double = 10.0): JSONObject =
+        JSONObject().put("type", "plot").put("title", title).put("f", f).put("x", JSONArray().put(xMin).put(xMax))
+
+    fun pictureJson(query: String, caption: String = ""): JSONObject =
+        JSONObject().put("type", "image").put("title", query).put("query", query).put("caption", caption)
 
     /** Модель забыла type: угадываем по полям. */
     private fun guess(o: JSONObject, title: String): Visual? = when {

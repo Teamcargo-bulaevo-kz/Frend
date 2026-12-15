@@ -50,7 +50,8 @@ object FeatureCommands {
         "обработай опыт сейчас" to "process_now",
         "включи умную камеру" to "camera_live",
         "что ты видишь через камеру" to "camera_describe",
-        "прочитай через камеру" to "camera_read"
+        "прочитай через камеру" to "camera_read",
+        "давай порисуем" to "open_draw"
     )
 
     val canonicals: Set<String> get() = canon.keys

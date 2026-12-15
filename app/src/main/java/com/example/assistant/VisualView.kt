@@ -109,6 +109,87 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
     /** Анимировать ли появление (в чате — да, в картинке для сохранения — нет). */
     var animateOnShow = true
 
+    // ---------------------------------------------------------------- интерактивность
+
+    /** Касание показывает значения (на весь экран; в чате касание открывает блок крупно). */
+    var interactive = false
+
+    private class Hit(val rect: RectF, val text: String, val color: Int)
+    private val hits = ArrayList<Hit>()
+    private var selected: Hit? = null
+    private var pieRect: RectF? = null
+    private val pieSlices = ArrayList<Triple<Float, Float, Hit>>()
+
+    /** Текущие значения ползунков графика формулы. */
+    val plotValues = HashMap<String, Double>().apply { (visual as? Visual.Plot)?.params?.forEach { put(it.name, it.value) } }
+    private var plotGeo: FloatArray? = null       // left, top, width, height
+    private var plotRange: DoubleArray? = null     // xMin, xMax, yMin, yMax
+    private var probeX = -1f
+
+    fun setParam(name: String, value: Double) {
+        plotValues[name] = value
+        if (layoutWidth > 0) { val h = heightPx; build(layoutWidth); if (h != heightPx) requestLayout(); invalidate() }
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (!interactive) return super.onTouchEvent(e)
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                select(e.x, e.y); invalidate(); return true
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { parent?.requestDisallowInterceptTouchEvent(false); return true }
+        }
+        return super.onTouchEvent(e)
+    }
+
+    private fun select(x: Float, y: Float) {
+        val g = plotGeo
+        if (visual is Visual.Plot && g != null) { probeX = x.coerceIn(g[0], g[0] + g[2]); return }
+        val pr = pieRect
+        if (pr != null && pr.contains(x, y)) {
+            var a = Math.toDegrees(kotlin.math.atan2((y - pr.centerY()).toDouble(), (x - pr.centerX()).toDouble())).toFloat()
+            a = ((a + 90f) % 360f + 360f) % 360f - 90f
+            selected = pieSlices.firstOrNull { (start, sweep, _) -> a >= start && a < start + sweep }?.third ?: selected
+            return
+        }
+        selected = hits.firstOrNull { it.rect.contains(x, y) } ?: hits.minByOrNull { kotlin.math.abs(it.rect.centerX() - x) + kotlin.math.abs(it.rect.centerY() - y) * 3 }
+    }
+
+    private fun drawTooltip(c: Canvas, text: String, ax: Float, ay: Float, color: Int) {
+        val l = sl(text, small, min(width * 0.7f, dp(260f)), maxLines = 6)
+        val w = (0 until l.lineCount).maxOf { l.getLineWidth(it) } + dp(16f); val h = l.height + dp(12f)
+        val x = (ax - w / 2).coerceIn(dp(4f), width - w - dp(4f))
+        val y = (ay - h - dp(10f)).let { if (it < dp(4f)) ay + dp(14f) else it }
+        fill.color = 0xF0262B45.toInt(); c.drawRoundRect(RectF(x, y, x + w, y + h), dp(8f), dp(8f), fill)
+        stroke.color = color; stroke.strokeWidth = dp(1.5f); c.drawRoundRect(RectF(x, y, x + w, y + h), dp(8f), dp(8f), stroke)
+        drawLayout(c, l, x + dp(8f), y + dp(6f))
+    }
+
+    private fun drawSelection(c: Canvas) {
+        val g = plotGeo; val rg = plotRange
+        if (visual is Visual.Plot && g != null && rg != null && probeX >= 0) {
+            val xv = rg[0] + (probeX - g[0]) / g[2] * (rg[1] - rg[0])
+            stroke.color = DIM; stroke.strokeWidth = dp(1f); c.drawLine(probeX, g[1], probeX, g[1] + g[3], stroke)
+            val lines = ArrayList<String>(); lines += "x = ${Calc.format(round3(xv))}"
+            visual.exprs.forEachIndexed { i, f ->
+                val yv = Expr.eval(f, plotValues + ("x" to xv))
+                lines += (if (visual.exprs.size > 1) "y${i + 1}" else "y") + " = " + (if (yv.isFinite()) Calc.format(round3(yv)) else "не определено")
+                if (yv.isFinite() && yv in rg[2]..rg[3]) {
+                    fill.color = palette[i % palette.size]
+                    c.drawCircle(probeX, (g[1] + g[3] - (yv - rg[2]) / (rg[3] - rg[2]) * g[3]).toFloat(), dp(5f), fill)
+                }
+            }
+            drawTooltip(c, lines.joinToString("\n"), probeX, g[1] + dp(30f), palette[0])
+            return
+        }
+        val sel = selected ?: return
+        stroke.color = TEXT; stroke.strokeWidth = dp(2f); c.drawRoundRect(sel.rect, dp(5f), dp(5f), stroke)
+        drawTooltip(c, sel.text, sel.rect.centerX(), sel.rect.top, sel.color)
+    }
+
+    private fun round3(v: Double) = Math.round(v * 1000) / 1000.0
+
     private var layoutWidth = -1
     private var heightPx = 0
     private val ops = ArrayList<(Canvas) -> Unit>()
@@ -130,6 +211,7 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
         fill.color = BG
         canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), dp(14f), dp(14f), fill)
         ops.forEach { it(canvas) }
+        if (interactive) drawSelection(canvas)
     }
 
     /** Снимок блока для «Сохранить картинкой». */
@@ -147,7 +229,7 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
 
     private fun build(w: Int) {
         layoutWidth = w
-        ops.clear()
+        ops.clear(); hits.clear(); pieSlices.clear(); pieRect = null; plotGeo = null; plotRange = null
         var y = pad
         if (visual.title.isNotBlank()) {
             val l = sl(visual.title, bold, w - 2 * pad, maxLines = 2)
@@ -166,6 +248,8 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
             is Visual.Drawing -> drawing(v, y, inner)
             is Visual.Mind -> mind(v, y, inner)
             is Visual.Flow -> flow(v, y, inner)
+            is Visual.Plot -> plot(v, y, inner)
+            is Visual.Picture -> { val l = sl(v.caption.ifBlank { "Картинка: ${v.query}" }, text, inner, maxLines = 4); val t = y; ops += { c -> drawLayout(c, l, pad, t) }; y + l.height }
         }
         heightPx = (y + pad).toInt()
     }
@@ -217,6 +301,8 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
                 val full = (value / maxV * chartH).toFloat().coerceAtLeast(0f)
                 val x = left + groupW * i + (groupW - barW * v.series.size) / 2 + barW * si
                 val col = if (v.series.size == 1) palette[i % palette.size] else palette[si % palette.size]
+                hits += Hit(RectF(x, top, x + barW, top + chartH), v.labels.getOrElse(i) { "" } + (if (v.series.size > 1) " · ${s.name}" else "") +
+                    ": " + fmt(value) + (if (v.unit.isNotBlank()) " ${v.unit}" else ""), col)
                 ops += { c ->
                     val h = full * grow
                     fill.color = col
@@ -259,6 +345,8 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
             val top = y
             val fullW = (value / maxV * barMax).toFloat()
             val col = palette[i % palette.size]
+            hits += Hit(RectF(pad, top, pad + inner, top + rowH), "$label: ${fmt(value)}" + (if (v.unit.isNotBlank()) " ${v.unit}" else "") +
+                " (${fmt(Math.round(value / (s.values.sum().takeIf { it > 0 } ?: 1.0) * 1000) / 10.0)}% от суммы)", col)
             ops += { c ->
                 val w = fullW * grow
                 drawLayout(c, l, pad, top + (rowH - l.height) / 2 - dp(2f))
@@ -312,6 +400,10 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
             }
             c.restore()
         }
+        val half = if (n <= 1) plotW / 2 else plotW / (n - 1) / 2
+        for (i in 0 until n) hits += Hit(RectF(px(i) - half, top, px(i) + half, top + chartH),
+            v.labels[i] + ": " + v.series.joinToString("; ") { s -> (if (v.series.size > 1) "${s.name} " else "") + (s.values.getOrNull(i)?.let { fmt(it) } ?: "—") } +
+                (if (v.unit.isNotBlank()) " ${v.unit}" else ""), palette[0])
         val labelTop = top + chartH + dp(16f)
         val step = ceil(n / 7.0).toInt().coerceAtLeast(1)
         v.labels.forEachIndexed { i, label ->
@@ -324,6 +416,59 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
         return labelTop + dp(6f)
     }
 
+    /** График формулы: оси, сетка, кривые (разрывы — где функция не определена или прыгает). */
+    private fun plot(v: Visual.Plot, y0: Float, inner: Float): Float {
+        var y = y0
+        // Легенда: формулы цветом
+        v.exprs.forEachIndexed { i, f ->
+            val l = sl("y = $f", small, inner - dp(16f), maxLines = 2)
+            val ly = y; val col = palette[i % palette.size]
+            ops += { c -> fill.color = col; c.drawRoundRect(RectF(pad, ly + dp(3f), pad + dp(11f), ly + dp(14f)), dp(3f), dp(3f), fill); drawLayout(c, l, pad + dp(16f), ly + dp(1f)) }
+            y += l.height + dp(6f)
+        }
+        val samples = v.exprs.map { Expr.sample(it, plotValues, v.xMin, v.xMax, 240) }
+        val (yMin, yMax) = Expr.yRange(samples.flatten().map { it.second })
+        val chartH = dp(210f)
+        val axisW = small.measureText(fmt(yMax)).coerceAtLeast(small.measureText(fmt(yMin))) + dp(6f)
+        val left = pad + axisW; val plotW = inner - axisW; val top = y + dp(4f)
+        plotGeo = floatArrayOf(left, top, plotW, chartH); plotRange = doubleArrayOf(v.xMin, v.xMax, yMin, yMax)
+        fun px(x: Double) = (left + (x - v.xMin) / (v.xMax - v.xMin) * plotW).toFloat()
+        fun py(value: Double) = (top + chartH - (value - yMin) / (yMax - yMin) * chartH).toFloat()
+        ops += { c ->
+            stroke.color = GRID; stroke.strokeWidth = dp(1f)
+            for (k in 0..4) {
+                val value = yMin + (yMax - yMin) * k / 4; val gy = py(value)
+                c.drawLine(left, gy, pad + inner, gy, stroke); c.drawText(fmt(value), pad, gy + dp(4f), small)
+            }
+            stroke.color = DIM; stroke.strokeWidth = dp(1.4f)
+            if (0.0 in yMin..yMax) c.drawLine(left, py(0.0), pad + inner, py(0.0), stroke)
+            if (0.0 in v.xMin..v.xMax) c.drawLine(px(0.0), top, px(0.0), top + chartH, stroke)
+            c.save(); c.clipRect(left, top, left + plotW * grow + dp(2f), top + chartH)
+            samples.forEachIndexed { si, pts ->
+                val path = Path(); var pen = false; var prev = Double.NaN
+                for ((x, yv) in pts) {
+                    val jump = prev.isFinite() && yv.isFinite() && kotlin.math.abs(yv - prev) > (yMax - yMin) * 2
+                    if (!yv.isFinite() || jump) { pen = false; prev = yv; if (!yv.isFinite()) continue }
+                    val cy = py(yv.coerceIn(yMin - (yMax - yMin), yMax + (yMax - yMin)))
+                    if (!pen) { path.moveTo(px(x), cy); pen = true } else path.lineTo(px(x), cy)
+                    prev = yv
+                }
+                stroke.color = palette[si % palette.size]; stroke.strokeWidth = dp(2.6f); c.drawPath(path, stroke)
+            }
+            c.restore()
+        }
+        val ly = top + chartH + dp(16f)
+        ops += { c ->
+            for (k in 0..4) {
+                val xv = v.xMin + (v.xMax - v.xMin) * k / 4; val t = fmt(xv); val tw = small.measureText(t)
+                c.drawText(t, (px(xv) - tw / 2).coerceIn(left - dp(4f), pad + inner - tw), ly, small)
+            }
+        }
+        val hint = if (interactive) "Веди пальцем по графику — значения" else "Нажми — крупно, веди пальцем — значения"
+        ops += { c -> c.drawText(hint, pad, ly + dp(18f), small) }
+        return ly + dp(22f)
+    }
+
     private fun pie(v: Visual.Pie, y0: Float, inner: Float): Float {
         val total = v.slices.sumOf { it.second }.takeIf { it > 0 } ?: 1.0
         val diam = min(inner * 0.46f, dp(170f))
@@ -332,6 +477,16 @@ class VisualView(context: Context, val visual: Visual, private val scaleText: Fl
         val rowH = dp(22f)
         val top = y0
         val rect = RectF(pad, top, pad + diam, top + diam)
+        pieRect = rect
+        run {
+            var st = -90f
+            v.slices.forEachIndexed { i, (label, value) ->
+                val sw = (value / total * 360).toFloat()
+                pieSlices += Triple(st, sw, Hit(RectF(rect.centerX() - dp(1f), rect.centerY() - dp(1f), rect.centerX() + dp(1f), rect.centerY() + dp(1f)),
+                    "$label: ${fmt(value)}${if (v.unit.isNotBlank()) " " + v.unit else ""} (${fmt(Math.round(value / total * 1000) / 10.0)}%)", palette[i % palette.size]))
+                st += sw
+            }
+        }
         ops += { c ->
             var start = -90f
             v.slices.forEachIndexed { i, (_, value) ->

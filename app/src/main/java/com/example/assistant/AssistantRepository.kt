@@ -256,6 +256,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         }
         // Команды новых функций: режим управления, запись, экраны приложения, уточнения
         FeatureCommands.parse(prompt)?.let { because("feature", it); return runFeature(it) }
+        // Живой график формулы и картинка по запросу — без модели
+        QuickVisuals.answer(prompt)?.let { because("visual"); return it }
         // Команда своего приложения (Frend Connect) своей фразой — сразу, без модели и интернета
         try { FrendConnect.match(context, prompt) } catch (_: Exception) { null }?.let { (t, c, args) ->
             because("connect", "${t.label} → ${c.command}")
@@ -446,6 +448,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 "Включил режим «${PowerMode.title(PowerMode.chosen(context))}»: ${PowerMode.describe(PowerMode.chosen(context))}."
             }
             "power_status" -> PowerMode.status(context)
+            "open_draw" -> withContext(Dispatchers.Main) {
+                context.startActivity(DrawActivity.intent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                "Открыл холст: рисуй пальцем. «🤖 Что это?» — угадаю рисунок, «✍️ Распознай и реши» — прочитаю написанное и решу пример."
+            }
             "camera_live", "camera_describe", "camera_read" -> withContext(Dispatchers.Main) {
                 context.startActivity(CameraActivity.intent(context, when (key) { "camera_describe" -> "describe"; "camera_read" -> "read"; else -> null })
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))

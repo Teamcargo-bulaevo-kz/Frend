@@ -17,7 +17,12 @@ object VisualDialog {
 
     fun show(context: Context, visual: Visual) {
         if (visual is Visual.Drawing && visual.steps > 0) { BoardDialog.show(context, visual); return }
-        val view = VisualView(context, visual, 1.12f)
+        if (visual is Visual.Picture) {
+            AlertDialog.Builder(context).setView(ScrollView(context).apply { setPadding(24, 24, 24, 24); addView(InteractiveVisual.view(context, visual)) })
+                .setPositiveButton("Закрыть", null).show(); return
+        }
+        // На весь экран: касание показывает значения, у графика формулы — ползунки
+        val view = InteractiveVisual.view(context, visual, 1.12f, interactive = true)
         val scroll = ScrollView(context).apply { setPadding(24, 24, 24, 24); addView(view) }
         AlertDialog.Builder(context)
             .setView(scroll)

@@ -507,3 +507,12 @@ This file is the persistent handoff point for every work session on this reposit
 - `VisionLabels`: перевод ~250 меток, `toAnnounce` (уверенность ≥0,72, не чаще 30 с), `mapBox` (FILL_CENTER, зеркало для фронтальной).
 - Исправлено 1.63: `\w` в Java-регулярках не ловит кириллицу → `[а-яё]`.
 Тесты: `CameraVisionTest`. На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: интерактивность (1.65)
+Владелец: «нужна большая интерактивность, рисунки, графики, картинки».
+- `Expr`: безопасный разбор формул (без eval), неявное умножение (2x, 2sin(x), (x+1)(x-1)), функции, pi/e; `sample`, `yRange` (2–98 перцентиль — асимптоты не ломают шкалу).
+- `VisualSpec`: типы `plot` (f/fs, x, params; незаявленные буквы → ползунки) и `image` (query). `"picture"` по-прежнему рисунок фигурами.
+- `VisualView`: касание показывает значение (столбцы, линии, круг), отрисовка графика формул. `InteractiveVisual`: ползунки под графиком, карточка картинки (Википедия REST: search/title → page/summary, кэш в cacheDir/pictures).
+- `QuickVisuals`: графики и картинки без модели (после FeatureCommands, because("visual")); русская «х» = x, иные русские слова → не формула («график расхода батареи» уходит дальше).
+- `DrawActivity`: холст + Groq vision («что это», «распознай и реши»), фича open_draw, плитка меню.
+Тесты: `InteractiveVisualsTest`. На телефоне НЕ проверялось.

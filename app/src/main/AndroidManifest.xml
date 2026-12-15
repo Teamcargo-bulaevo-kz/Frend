@@ -108,6 +108,7 @@
             android:label="Запланированное" />
         <activity android:name=".LearningActivity" android:exported="false" android:label="Обучение" />
         <activity android:name=".CameraActivity" android:exported="false" android:label="Умная камера" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+        <activity android:name=".DrawActivity" android:exported="false" android:label="Рисовать" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".FlowEditorActivity" android:exported="false" android:label="Схема алгоритма" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ScenarioEditorActivity" android:exported="false" android:label="Редактор сценария" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".AppsActivity" android:exported="false" android:label="Приложения" />
