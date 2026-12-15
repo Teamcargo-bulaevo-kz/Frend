@@ -202,7 +202,9 @@ object OfflineBrain {
         val words = TextMatch.normalize(prompt).split(' ').size
         if (words > 10) return null // длинные фразы — это вопросы и беседа, а не команды
         val min = PromptStore.intentConfidence(context) / 100.0
-        return if (relaxed) model(context).predict(prompt, (min - 0.13).coerceAtLeast(0.4), 0.04) else model(context).predict(prompt, min)
+        val m = if (relaxed) model(context).predict(prompt, (min - 0.13).coerceAtLeast(0.4), 0.04) else model(context).predict(prompt, min)
+        // Обратный смысл, жалоба, рассказ о себе, обрывок — похоже по словам, но не то
+        return m?.takeIf { !FollowUp.blockIntent(prompt, it.canonical, it.example) }
     }
 
     /** Свои примеры понималки (выучено из «да», ночью, придумано Groq): канон → фразы. Для редактора ассоциаций. */
@@ -231,6 +233,7 @@ object OfflineBrain {
         val all = model(context).rank(prompt)
         val best = all.firstOrNull() ?: return null
         if (best.canonical == IntentModel.NONE || best.score < minScore) return null
+        if (FollowUp.blockIntent(prompt, best.canonical, best.example)) return null
         return best
     }
 

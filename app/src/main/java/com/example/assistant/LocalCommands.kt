@@ -163,6 +163,8 @@ object LocalCommands {
         val rest = w.drop(1)
         if (rest.any { word -> word.any { it.isDigit() } || word.startsWith("номер") }) return null
         if (rest[0] in setOf("в", "на", "по", "мне", "домой")) return null
+        // «Позвони ему» — кому, знает только разговор (FollowUp), а не правила
+        if (rest.size == 1 && rest[0] in setOf("ему", "ей", "им", "нему", "ней", "него", "нее", "их", "туда", "обратно")) return null
         return LocalCommand("call_contact", mapOf("name" to rest.joinToString(" ")))
     }
 
@@ -951,6 +953,8 @@ object LocalCommands {
         if (rest.isEmpty() || rest.size > 3) return null
         if (rest[0] in openExclusions) return null
         if (rest[0].startsWith("настройк")) return null
+        // «Открой его», «открой это» — что именно, знает разговор (FollowUp)
+        if (rest.all { it in setOf("его", "ее", "её", "это", "их", "эту", "этот", "обратно", "снова") }) return null
         return LocalCommand("open_app", mapOf("name" to rest.joinToString(" ")))
     }
 

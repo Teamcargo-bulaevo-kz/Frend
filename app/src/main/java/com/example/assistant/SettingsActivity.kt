@@ -249,6 +249,8 @@ class SettingsActivity : AppCompatActivity() {
             prefs.getBoolean("experience_suggest", true)) { prefs.edit().putBoolean("experience_suggest", it).apply() }
         addSwitch("Учитывать обстановку", "Где ты (свой Wi-Fi, машина по Bluetooth), наушники, зарядка, какое приложение было открыто — чтобы понимать «это», «погромче», «закрой» по ситуации",
             prefs.getBoolean("context_on", true)) { prefs.edit().putBoolean("context_on", it).apply() }
+        addSwitch("Понимать продолжения", "«Включи вайфай» → «а теперь выключи», «и блютуз тоже», «верни как было»; «позвони маме» → «напиши ей…», «нет, папе»; «погода в Москве» → «а завтра?». Короткую реплику дополняет прошлой просьбой и пишет, как понял",
+            prefs.getBoolean("follow_on", true)) { prefs.edit().putBoolean("follow_on", it).apply() }
         addSwitch("Учиться на моих действиях", "Какие приложения ты открываешь сам и что делаешь после событий (только названия, без содержимого; банки не записываются)",
             prefs.getBoolean("observe_on", true)) { prefs.edit().putBoolean("observe_on", it).apply() }
         addSwitch("Ситуации", "Подключилась машина, наушники, зарядка, пришёл в свой Wi-Fi — делать или предлагать то, что ты обычно делаешь",

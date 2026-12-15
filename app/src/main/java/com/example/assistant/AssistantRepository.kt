@@ -36,10 +36,27 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         class Suggest(val from: String, val to: String, val at: Long)
         @Volatile var pendingSuggest: Suggest? = null
 
+        /** «Тоже включить блютуз?» — продолжение, которое меняет телефон: ждёт «да»/«нет». */
+        class FollowPending(val text: String, val at: Long)
+        @Volatile var pendingFollow: FollowPending? = null
+
+        /** Последние шаги разговора (как понято и что сделано): для «выключи», «ему», «и блютуз тоже». */
+        private val turns = ArrayList<FollowUp.Turn>()
+        private var turnsChat = ""
+
+        fun remember(chatId: String, t: FollowUp.Turn) = synchronized(turns) {
+            if (turnsChat != chatId) { turns.clear(); turnsChat = chatId }
+            turns += t
+            while (turns.size > 6) turns.removeAt(0)
+        }
+
+        fun recentTurns(chatId: String): List<FollowUp.Turn> = synchronized(turns) { if (turnsChat == chatId) turns.toList() else emptyList() }
+
         /** Ждёт ли ассистент ответа «да/нет» (для голосового режима: слушать без слова активации). */
         fun hasPendingConfirmation(): Boolean =
             pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
-                pendingGuess?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false
+                pendingGuess?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
+                pendingFollow?.let { System.currentTimeMillis() - it.at < 3 * 60_000L } ?: false
         const val CONFIRM_TTL_MS = 5 * 60_000L
     }
 
@@ -87,6 +104,23 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     private var route = ""
     private var routeDetail = ""
     private val toolsUsed = ArrayList<String>()
+    /** Что сделано в этой просьбе, с аргументами: следующая реплика может сослаться («выключи», «ему»). */
+    private val callsUsed = ArrayList<FollowUp.Call>()
+    /** Как понята короткая реплика (продолжение разговора) — подсказка модели. */
+    private var followNote: String? = null
+    private fun followOn() = context.getSharedPreferences("assistant_prefs", android.content.Context.MODE_PRIVATE).getBoolean("follow_on", true)
+
+    /** Прошлые шаги; после перезапуска приложения — прошлая реплика из истории чата. */
+    private fun dialogTurns(prompt: String): List<FollowUp.Turn> {
+        val chatId = ChatHistory.currentId(context)
+        val mem = recentTurns(chatId)
+        if (mem.isNotEmpty()) return mem
+        return try {
+            val h = ChatHistory.load(context, chatId)
+            val msgs = if (h.lastOrNull()?.role == "user" && h.last().text.trim() == prompt.trim()) h.dropLast(1) else h
+            msgs.lastOrNull { it.role == "user" }?.let { listOf(FollowUp.Turn(it.text.removePrefix("⏰ ").trim(), it.timestamp, "history")) } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
     private fun because(r: String, detail: String = "") { route = r; routeDetail = detail }
 
     private var lastAssocId: String? = null
@@ -98,6 +132,18 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
     suspend fun handle(prompt: String, fromVoice: Boolean = false): String {
         currentPrompt = prompt
+        val now0 = System.currentTimeMillis()
+        // Продолжение разговора: «выключи» после «включи вайфай», «нет, папе» после «позвони маме»
+        val follow = if (followOn()) try { FollowUp.resolve(prompt, dialogTurns(prompt), now0) } catch (_: Exception) { null } else null
+        // «Нет, Максиму» — поправка, а не «нет» на вопрос
+        val correction = follow?.kind == FollowUp.Kind.REWRITE && FollowUp.isCorrection(prompt)
+        pendingFollow?.let { f ->
+            pendingFollow = null
+            if (now0 - f.at < 3 * 60_000L) {
+                if (Confirm.isYes(prompt)) return handle(f.text, fromVoice)
+                if (Confirm.isNo(prompt)) return "Хорошо, не трогаю."
+            }
+        }
         // Ответ на «Ты имел в виду …?»: да — делаем и запоминаем фразу, нет — просим сказать иначе
         pendingGuess?.let { g ->
             pendingGuess = null
@@ -109,7 +155,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                     val r = resolveCanonical(g.canonical, g.phrase) ?: "Не получилось выполнить."
                     return "$r\n(Запомнил: «${g.phrase}» — это «${guessTitle(g.canonical, g.phrase)}».)"
                 }
-                if (Confirm.isNo(prompt)) { Experience.confirmGuess(context, g.phrase, g.canonical, false); return "Понял, не то. Скажи по-другому — или научи: «когда я говорю …, делай …»." }
+                if (Confirm.isNo(prompt) && !correction) { Experience.confirmGuess(context, g.phrase, g.canonical, false); return "Понял, не то. Скажи по-другому — или научи: «когда я говорю …, делай …»." }
             }
         }
         // Ответ на вопрос «Удалить? Скажи да или нет»
@@ -122,7 +168,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                     for (action in waiting.actions) done.add(execute(action.name, action.args, confirmed = true))
                     return done.joinToString("\n")
                 }
-                if (Confirm.isNo(prompt)) return "Хорошо, отменил."
+                if (Confirm.isNo(prompt) && !correction) return "Хорошо, отменил."
             }
         }
         // Предложение следующего действия по привычке: «да» — делаем и усиливаем связь, «нет» — ослабляем
@@ -130,7 +176,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             pendingSuggest = null
             if (System.currentTimeMillis() - sg.at < 3 * 60_000L) {
                 if (Confirm.isYes(prompt)) { Experience.nextFeedback(context, sg.from, sg.to, true); return handle(sg.to, fromVoice) }
-                if (Confirm.isNo(prompt)) { Experience.nextFeedback(context, sg.from, sg.to, false); return "Хорошо. Буду предлагать это реже." }
+                if (Confirm.isNo(prompt) && !correction) { Experience.nextFeedback(context, sg.from, sg.to, false); return "Хорошо. Буду предлагать это реже." }
             }
         }
         // «Спасибо», «молодец» — награда прошлому действию: так — правильно
@@ -167,25 +213,50 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 return "Понял, ошибся с «${prev.take(60)}». Запомнил — разберусь при обучении. Скажи по-другому или научи: «когда я говорю …, делай …»."
             }
         }
+        val chatId = ChatHistory.currentId(context)
+        var effective = prompt
+        var forceModel = false
+        followNote = null
+        if (follow != null) when (follow.kind) {
+            FollowUp.Kind.REWRITE -> {
+                effective = follow.text
+                followNote = FollowUp.note(prompt, follow)
+                ListenLog.add(context, "контекст", "«$prompt» → «${follow.text}» (${follow.why})")
+            }
+            FollowUp.Kind.CONFIRM -> {
+                pendingFollow = FollowPending(follow.text, now0)
+                return "Тоже «${follow.text}»? Скажи «да» или «нет»."
+            }
+            FollowUp.Kind.CLARIFY -> {
+                remember(chatId, FollowUp.Turn(follow.why, now0, FollowUp.CLARIFY_ROUTE))
+                return follow.text
+            }
+            FollowUp.Kind.MODEL -> { followNote = FollowUp.note(prompt, follow); forceModel = true }
+        }
+        currentPrompt = effective
         asks.clear()
         AutoSend.takeRequest()
-        route = ""; routeDetail = ""; toolsUsed.clear()
+        route = ""; routeDetail = ""; toolsUsed.clear(); callsUsed.clear()
         snapshot = if (contextOn()) try { withContext(Dispatchers.IO) { ContextSense.current(context) } } catch (_: Exception) { ContextSense.Snapshot() } else ContextSense.Snapshot()
-        var raw = handleInner(prompt, fromVoice)
+        var raw = handleInner(effective, fromVoice, forceModel)
         val failed = Lessons.looksFailed(raw)
-        if (failed) Lessons.add(context, "fail", prompt, raw)
+        if (failed) Lessons.add(context, "fail", effective, raw)
+        remember(chatId, FollowUp.Turn(effective, now0, route.ifBlank { "model" }, callsUsed.toList(), !failed))
+        // Короткую реплику дополнил прошлым — говорим, как понял (ошибку сразу видно)
+        if (follow?.kind == FollowUp.Kind.REWRITE && TextMatch.normalize(effective) != TextMatch.normalize(prompt)) raw += "\n(понял как «$effective»)"
         var suggestion = ""
         if (!(route == "feature" && routeDetail == "explain_last")) {
             val assocId = if (route == "assoc") lastAssocId else null
             val prevPrompt = Decisions.last?.takeIf { System.currentTimeMillis() - it.at < 10 * 60_000L }?.prompt.orEmpty()
-            Decisions.last = Decisions.Decision(prompt, route.ifBlank { "model" }, routeDetail, listOfNotNull(assocId) + toolsUsed, raw, System.currentTimeMillis())
-            lastAutoAssoc = learnFromRephrase(prompt, failed)
+            Decisions.last = Decisions.Decision(effective, route.ifBlank { "model" }, routeDetail, listOfNotNull(assocId) + toolsUsed, raw, System.currentTimeMillis())
+            // Продолжение — не переформулировка прошлого: связку не учим
+            lastAutoAssoc = if (follow == null) learnFromRephrase(prompt, failed) else null
             // Эпизод в память опыта: как понял, что сделал, чем кончилось (награда и ошибка предсказания)
             try {
-                Experience.record(context, prompt, if (route == "feature") "feature" else route.ifBlank { "model" }, routeDetail, toolsUsed, !failed, raw, prevPrompt, ContextSense.tag(snapshot))
+                Experience.record(context, effective, if (route == "feature") "feature" else route.ifBlank { "model" }, routeDetail, toolsUsed, !failed, raw, prevPrompt, ContextSense.tag(snapshot))
                 if (!failed && asks.isEmpty() && pendingGuess == null && route in Decisions.concreteRoutes + "capability")
-                    Experience.suggestNext(context, prompt)?.let { n ->
-                        pendingSuggest = Suggest(prompt, n.prompt, System.currentTimeMillis())
+                    Experience.suggestNext(context, effective)?.let { n ->
+                        pendingSuggest = Suggest(effective, n.prompt, System.currentTimeMillis())
                         suggestion = "\nОбычно после этого ты просишь «${n.prompt}». Сделать? (да/нет)"
                     }
             } catch (_: Exception) {}
@@ -234,8 +305,18 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         } catch (_: Exception) { null }
     }
 
-    private suspend fun handleInner(prompt: String, fromVoice: Boolean): String {
+    private suspend fun handleInner(prompt: String, fromVoice: Boolean, forceModel: Boolean = false): String {
         val normalized = normalize(prompt)
+        // Короткое продолжение, которое восстановит только модель (она видит разговор): правила и понималку не спрашиваем —
+        // иначе «больше» станет «громче», а «а сейчас?» — «который час»
+        if (forceModel) {
+            if (OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank()) {
+                because("model", "продолжение разговора")
+                return modelAnswer(prompt, normalized, fromVoice)
+            }
+            because("offline")
+            return "Не понял, к чему это относится. Скажи полностью — например, «выключи вайфай» или «позвони маме»."
+        }
 
         // «Через 5 минут напиши Максиму…», «в 23:00 выключи Wi-Fi»: откладываем команду, а не выполняем сейчас
         if (AppSettings.featureOn(context, "schedule_command")) {
@@ -336,6 +417,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
         if (OfflineBrain.mode(context) == "offline") { because("offline"); return offlineAnswer(prompt) }
         because("model")
+        return modelAnswer(prompt, normalized, fromVoice)
+    }
+
+    /** Ответ модели: с повтором при коротком лимите и запасным офлайн-ответом. */
+    private suspend fun modelAnswer(prompt: String, normalized: String, fromVoice: Boolean): String {
         return try {
             val answer = try {
                 askModel(prompt, normalized, fromVoice)
@@ -695,13 +781,16 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                     AssistantPrompt.VISUAL_NOTE + if (visualLevel == "often") " " + AssistantPrompt.VISUAL_OFTEN else ""))
             }
             put(JSONObject().put("role", "system").put("content", PromptStore.clarifyNote(PromptStore.clarifyLevel(context))))
+            if (FollowUp.isComplaint(prompt) && !QuestionGuard.isQuestion(prompt)) put(JSONObject().put("role", "system").put("content",
+                "Пользователь ОПИСАЛ ПРОБЛЕМУ, а не попросил действие: ничего не включай и не выключай сам. Узнай состояние (device_info), объясни причину и предложи, что сделать, — сделаешь после «да»."))
             if (QuestionGuard.isQuestion(prompt)) put(JSONObject().put("role", "system").put("content",
                 "Это ВОПРОС, а не просьба что-то изменить: ничего не включай и не выключай. Узнай состояние (device_info) и ответь; если что-то не так — предложи, что сделать."))
             if (AssistantPrompt.wantsBoard(prompt) && PromptStore.builtInEnabled(context, PromptStore.BOARD)) put(JSONObject().put("role", "system").put("content", AssistantPrompt.BOARD_NOTE))
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Опыт: похожие прошлые просьбы и чем кончилось; что умеет упомянутое приложение
-            listOfNotNull(ContextSense.hintText(snapshot), try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null })
+            listOfNotNull(ContextSense.hintText(snapshot), try { FollowUp.recentNote(recentTurns(ChatHistory.currentId(context)), System.currentTimeMillis()) } catch (_: Exception) { null },
+                try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null })
                 .joinToString("\n").ifBlank { null }?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Что известно о приложениях из просьбы и команды своих приложений (Frend Connect)
             try { AppCatalog.hintFor(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) } } catch (_: Exception) {}
@@ -732,6 +821,14 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                     // Схемы и мини-приложения из прошлых ответов модели не нужны — экономим токены
                     put("content", VisualSpec.stripForModel(m.text))
                 })
+            }
+        }
+        // Как понята короткая реплика — прямо перед ней
+        followNote?.let { note ->
+            if (messages.length() > 1) {
+                val last = messages.getJSONObject(messages.length() - 1)
+                messages.put(messages.length() - 1, JSONObject().put("role", "system").put("content", note))
+                messages.put(last)
             }
         }
         val multi = AgentPlan.multiStep(prompt)
@@ -922,9 +1019,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     /** Выполняет одну функцию. Никогда не бросает исключений: ошибка возвращается текстом. */
     private suspend fun execute(name: String, a: JSONObject, confirmed: Boolean = false): String {
         // Модель решила переключить, а пользователь только спросил — не переключаем, показываем состояние
-        if (name in QuestionGuard.changing && QuestionGuard.isQuestion(currentPrompt)) {
+        val complaint = FollowUp.isComplaint(currentPrompt)
+        if (name in QuestionGuard.changing && (QuestionGuard.isQuestion(currentPrompt) || complaint)) {
             val topic = QuestionGuard.statusTopic(currentPrompt) ?: "toggles"
-            return "Ты спросил — ничего не переключаю. " + withContext(Dispatchers.IO) { DeviceActions.report(context, topic) }
+            return (if (complaint && !QuestionGuard.isQuestion(currentPrompt)) "Ты описал проблему — сам ничего не переключаю. Скажи, что сделать (например, «перезапусти вайфай»). "
+                else "Ты спросил — ничего не переключаю. ") + withContext(Dispatchers.IO) { DeviceActions.report(context, topic) }
         }
         // Самопроверка: модель сама решила сделать важное, а такого ещё не было и цель в просьбе не названа — сначала план
         if (!confirmed && route == "model" && selfCheckOn() &&
@@ -933,6 +1032,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return SelfCheck.question(name, a)
         }
         toolsUsed += name
+        try { callsUsed += FollowUp.Call(name, a.keys().asSequence().associateWith { k -> a.opt(k)?.toString().orEmpty() }) } catch (_: Exception) {}
         val result = executeRaw(name, a, confirmed)
         if (Confirm.isAsk(result)) {
             asks.add(PendingAction(name, a))
