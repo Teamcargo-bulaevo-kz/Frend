@@ -533,3 +533,9 @@ This file is the persistent handoff point for every work session on this reposit
 - `ChatRows` (разделители дней, поиск), `MessageAdapter` переписан: меню по долгому нажатию, строка «как понял», чипы, подсветка; `item_message.xml` (корень LinearLayout).
 - `MainActivity`: меню (BottomSheet), правка с плашкой, «ответить заново», поиск, «↓ N».
 Тесты: `ChatUxTest` (прогнаны локально на JVM-стенде вместе с `FollowUpTest`). На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: рисовалка (1.68)
+Этап 2 ТЗ `docs/ТЗ-пересмотр-1.67-1.70.md`.
+- `DrawModel` (чистый Kotlin): инструменты, `Item`, `Doc` с undo/redo (очистка тоже отменяется), `View` (масштаб 0.3-8 вокруг точки, сдвиг), геометрия (`snap`, `arrowHead`, `box`, `thin`, `midpoints`, `textAt`, `bounds`, `fit`), JSON рисунка (`v`, `bg`, `items`), `hsv`, `lightBackground`.
+- `DrawActivity` переписан: панель инструментов и настроек, диалог цвета, жесты двумя пальцами, текст, ластик через `PorterDuff.CLEAR` в отдельном слое, «Мои рисунки» (`filesDir/drawings/<id>.json` + `.png`), автосохранение `_текущий.json`, `EXTRA_NEW`, ИИ-кнопки, «Аккуратно» через `VisualSpec`/`VisualDialog`.
+Тесты: `DrawModelTest` (прогнаны на JVM-стенде). На телефоне НЕ проверялось.
