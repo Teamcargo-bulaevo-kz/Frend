@@ -94,6 +94,29 @@ class ExperienceTest {
         assertEquals(2, r.size)                                           // дубль не добавлен
     }
 
+    @Test fun reviewFixes160() {
+        // Оценка 👍/👎 находит эпизод своего ответа
+        val list = listOf(ep(now - 600_000, "а"), ep(now - 5_000, "б"), ep(now + 60_000, "в"))
+        assertEquals("б", Experience.episodeFor(list, now)?.prompt)
+        assertNull(Experience.episodeFor(list, now - 3_600_000))
+        // Метапознание: одно «не то» — сомнение (переспросить), два — наказание (не делать)
+        val once = Experience.learn(Experience.learn(null, 0.5, now).first, -1.0, now).first
+        assertTrue(Experience.doubtful(once)); assertFalse(Experience.punished(once))
+        val twice = Experience.learn(Experience.learn(null, -1.0, now).first, -1.0, now).first
+        assertFalse(Experience.doubtful(twice)); assertTrue(Experience.punished(twice))
+        assertFalse(Experience.doubtful(Experience.learn(null, 0.5, now).first))
+        // Обычная болтовня с моделью не засоряет подсказку опыта
+        val chat = listOf(ep(now - 60_000, "привет", route = "model", answer = "Привет!"), ep(now - 30_000, "привет как дела", route = "model", answer = "Хорошо"))
+        assertNull(Experience.recallText(chat, "привет", now))
+        assertNotNull(Experience.recallText(chat + ep(now - 10_000, "привет", ok = false, route = "model", answer = "Ошибка сети"), "привет", now))
+        // Схема навыка переживает поворот экрана (действия навыка не теряются)
+        val flow = mutableListOf(FlowStep("say", "Привет"), FlowStep("command", "включи вайфай"),
+            FlowStep("if_text", "Мой джем", steps = mutableListOf(FlowStep("tap", "Мой джем", alts = mutableListOf("My Jam"))), otherwise = mutableListOf(FlowStep("swipe", dir = "up"))))
+        val back = FlowStep.fromJson(FlowStep.toJson(flow))
+        assertEquals(FlowStep.toJson(flow).toString(), FlowStep.toJson(back).toString())
+        assertEquals("command", back[1].action); assertEquals("My Jam", back[2].steps[0].alts[0])
+    }
+
     @Test fun selfIntegrationParsing() {
         assertEquals("нирвану" to "spotify", PhoneCapabilities.parsePlay("Включи Нирвану в Spotify"))
         assertNull(PhoneCapabilities.parsePlay("включи вайфай"))

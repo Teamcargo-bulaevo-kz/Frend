@@ -29,6 +29,10 @@ import java.util.Date
 class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val items = ArrayList<ChatMessage>()
+
+    /** 👍/👎 под ответом ассистента — награда или наказание в его опыт. */
+    var onRate: ((ChatMessage, Double) -> Unit)? = null
+    private val rated = HashMap<Long, Double>()
     private var typing = false
     private var animateFrom = Int.MAX_VALUE
 
@@ -148,6 +152,25 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         holder.time.alpha = 0.7f
         holder.time.text = DateFormat.getTimeFormat(context).format(Date(m.timestamp))
         holder.copy.visibility = if (mine) View.GONE else View.VISIBLE
+        // Оценка ответа: 👍 — так правильно, 👎 — не то (учится, дважды «не то» не повторяет)
+        val row = holder.time.parent as LinearLayout
+        for (i in row.childCount - 1 downTo 0) if (row.getChildAt(i).tag == "rate") row.removeViewAt(i)
+        if (!mine && position > 0 && onRate != null) {
+            val chosen = rated[m.timestamp]
+            listOf("👍" to 1.0, "👎" to -1.0).forEach { (icon, value) ->
+                row.addView(TextView(context).apply {
+                    tag = "rate"; text = icon; textSize = 13f; setPadding(14, 4, 6, 4)
+                    alpha = if (chosen == null) 0.45f else if (chosen == value) 1f else 0.2f
+                    contentDescription = if (value > 0) "Хороший ответ" else "Не то"
+                    setOnClickListener {
+                        rated[m.timestamp] = value
+                        onRate?.invoke(m, value)
+                        @Suppress("DEPRECATION") val pos = holder.adapterPosition
+                        if (pos != RecyclerView.NO_POSITION) notifyItemChanged(pos)
+                    }
+                })
+            }
+        }
         holder.copy.setOnClickListener { copy(context, m.text, "Сообщение скопировано") }
         holder.itemView.setOnLongClickListener { copy(context, m.text, "Сообщение скопировано"); true }
 

@@ -229,6 +229,12 @@ class LearningActivity : KitActivity() {
             bad.forEach { (k, v) -> row("🚫", Experience.describeKey(k), "не повторяю: оценка ${"%.1f".format(v.q)} после ${v.n} раз", onLong = { Experience.forget(this@LearningActivity, k); rebuild() }) { toast("Удержи, чтобы снова разрешить") } }
             good.forEach { (k, v) -> row("✅", Experience.describeKey(k), "работает: оценка ${"%.1f".format(v.q)} · ${v.n} раз", onLong = { Experience.forget(this@LearningActivity, k); rebuild() }) { } }
 
+            button("Стереть опыт (эпизоды, оценки, привычки)") {
+                confirm("Стереть опыт? Ассоциации, навыки, сценарии, заметки и выводы останутся.", "Стереть") {
+                    Experience.eraseAll(this@LearningActivity); rebuild()
+                }
+            }
+
             section("Что умеет телефон", "Нашёл сам: какие приложения что умеют. «Включи … в Spotify» работает напрямую.")
             if (caps.isEmpty()) content.addView(label("Ещё не сканировал — нажми «Перебрать опыт сейчас».", 13.5f, dim = true))
             caps.filter { it.apps.isNotEmpty() }.forEach { cap -> row("🧩", cap.title, cap.apps.take(8).joinToString(", ") { it.label }) { } }

@@ -128,6 +128,18 @@ class MainActivity : AppCompatActivity() {
 
         messageList.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         messageList.adapter = adapter
+        adapter.onRate = { m, r ->
+            kotlin.concurrent.thread {
+                val e = try { Experience.feedback(applicationContext, r, messageAt = m.timestamp) } catch (_: Exception) { null }
+                runOnUiThread {
+                    android.widget.Toast.makeText(this, when {
+                        e == null -> "Оценка учтена"
+                        r > 0 -> "Запомнил: «${e.prompt.take(40)}» — правильно"
+                        else -> "Запомнил: «${e.prompt.take(40)}» — не то. Дважды не повторю"
+                    }, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
         val settingsPrefs = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
         findViewById<ImageButton>(R.id.attachButton).apply {

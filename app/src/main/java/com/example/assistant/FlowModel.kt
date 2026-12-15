@@ -28,6 +28,19 @@ class FlowStep(
             s.steps.map { from(it) }.toMutableList(), s.otherwise.map { from(it) }.toMutableList())
 
         fun copyList(list: List<FlowStep>): MutableList<FlowStep> = list.map { it.deepCopy() }.toMutableList()
+
+        /** JSON без проверки действий (подходит и для шагов навыка/ассоциации) — чтобы пережить поворот экрана. */
+        fun toJson(list: List<FlowStep>): org.json.JSONArray = org.json.JSONArray().apply {
+            list.forEach { s ->
+                put(org.json.JSONObject().put("a", s.action).put("t", s.text).put("alts", org.json.JSONArray(s.alts)).put("sec", s.sec)
+                    .put("n", s.times).put("dir", s.dir).put("steps", toJson(s.steps)).put("else", toJson(s.otherwise)))
+            }
+        }
+
+        fun fromJson(a: org.json.JSONArray?): MutableList<FlowStep> = if (a == null) mutableListOf() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
+            FlowStep(o.optString("a"), o.optString("t"), o.optJSONArray("alts")?.let { x -> (0 until x.length()).map { x.optString(it) } }.orEmpty().toMutableList(),
+                o.optDouble("sec", 0.0), o.optInt("n", 1), o.optString("dir"), fromJson(o.optJSONArray("steps")), fromJson(o.optJSONArray("else")))
+        }.toMutableList()
     }
 }
 

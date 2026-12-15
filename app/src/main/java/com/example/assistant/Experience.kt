@@ -93,7 +93,7 @@ object Experience {
     /** Текст для модели: похожие прошлые просьбы и чем кончилось. null — нечего вспомнить. */
     fun recallText(episodes: List<Episode>, prompt: String, now: Long, k: Int = 4): String? {
         val p = norm(prompt)
-        val top = episodes.asSequence().filter { it.route !in passiveRoutes && norm(it.prompt) != "" }
+        val top = episodes.asSequence().filter { it.route !in passiveRoutes && norm(it.prompt) != "" && (it.route != "model" || it.reward < 0 || it.reward >= 0.9) }
             .map { it to recallScore(it, prompt, now) }.filter { it.second > 0 }
             .sortedByDescending { it.second }.map { it.first }
             .distinctBy { norm(it.prompt) + it.ok }.take(k).toList()
@@ -215,16 +215,25 @@ object Experience {
         return list
     }
 
+    @Volatile private var valuesCache: Map<String, Value>? = null
+
+    /** Копия ценностей (кэш в памяти — файл читается один раз). */
     @Synchronized
-    fun values(c: Context): MutableMap<String, Value> = try {
-        val o = JSONObject(valuesFile(c).readText())
-        o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { Value(it.optDouble("q"), it.optInt("n"), it.optLong("t")) } }.toMutableMap()
-    } catch (_: Exception) { mutableMapOf() }
+    fun values(c: Context): MutableMap<String, Value> {
+        valuesCache?.let { return it.toMutableMap() }
+        val m = try {
+            val o = JSONObject(valuesFile(c).readText())
+            o.keys().asSequence().associateWith { k -> o.getJSONObject(k).let { Value(it.optDouble("q"), it.optInt("n"), it.optLong("t")) } }
+        } catch (_: Exception) { emptyMap() }
+        valuesCache = m
+        return m.toMutableMap()
+    }
 
     @Synchronized
     private fun saveValues(c: Context, m: Map<String, Value>) {
+        valuesCache = m.toMap()
         val o = JSONObject(); m.forEach { (k, v) -> o.put(k, JSONObject().put("q", v.q).put("n", v.n).put("t", v.last)) }
-        valuesFile(c).writeText(o.toString())
+        try { valuesFile(c).writeText(o.toString()) } catch (_: Exception) {}
     }
 
     @Synchronized
@@ -250,19 +259,20 @@ object Experience {
         }
         val e = Episode(now, prompt.take(200), route, detail.take(120), tools.distinct().take(8), ok, r, rpe, prev.take(200), VisualSpec.plain(answer).take(160))
         try {
+            episodes(c) // сначала загрузить старое, иначе новый эпизод попал бы в память дважды
             episodesFile(c).appendText(toJson(e).toString() + "\n")
-            episodes(c); cache?.add(e)
+            cache?.add(e)
         } catch (_: Exception) {}
         return rpe
     }
 
     /** Отклик на прошлый эпизод: «не то» (−1), «спасибо» (+1). Меняет его награду и ценность связки. */
     @Synchronized
-    fun feedback(c: Context, reward: Double, withinMs: Long = 5 * 60_000L): Episode? {
+    fun feedback(c: Context, reward: Double, withinMs: Long = 5 * 60_000L, messageAt: Long? = null): Episode? {
         if (!enabled(c)) return null
         val list = episodes(c)
-        val last = list.lastOrNull { it.route !in passiveRoutes } ?: return null
-        if (System.currentTimeMillis() - last.at > withinMs) return null
+        val last = (if (messageAt != null) episodeFor(list, messageAt) else list.lastOrNull { it.route !in passiveRoutes }) ?: return null
+        if (messageAt == null && System.currentTimeMillis() - last.at > withinMs) return null
         val vals = values(c); val k = key(last.prompt, last.route, last.detail)
         val v = vals[k]
         // Поправка: как будто сразу получили настоящую награду
@@ -274,6 +284,24 @@ object Experience {
         rewriteEpisodes(c, list.toMutableList().also { it[idx] = updated })
         return updated
     }
+
+    /** Эпизод, к которому относится ответ в чате (ответ появляется сразу после записи эпизода). Чистая логика. */
+    fun episodeFor(list: List<Episode>, messageAt: Long): Episode? =
+        list.filter { it.route !in passiveRoutes && it.at in (messageAt - 180_000)..(messageAt + 10_000) }.minByOrNull { abs(messageAt - it.at) }
+
+    /** Ответ на «ты имеешь в виду …?»: «да» — связка верна (+1), «нет» — нет (−1). */
+    @Synchronized
+    fun confirmGuess(c: Context, phrase: String, canonical: String, yes: Boolean) {
+        if (!enabled(c)) return
+        val vals = values(c); val k = key(phrase, "understood", canonical)
+        vals[k] = learn(vals[k], if (yes) 1.0 else -1.0, System.currentTimeMillis()).first
+        saveValues(c, vals)
+    }
+
+    /** Метапознание: связка ненадёжна (были «не то», но ещё не наказана) — лучше переспросить, чем сделать. */
+    fun doubtful(v: Value?): Boolean = v != null && v.q < -0.15 && !punished(v)
+
+    fun doubt(c: Context, prompt: String, route: String, detail: String): Boolean = enabled(c) && doubtful(value(c, prompt, route, detail))
 
     /** Связка «фраза → канон понималки» наказана — не выполнять её, пусть решит модель. */
     fun avoid(c: Context, prompt: String, route: String, detail: String): Boolean = enabled(c) && punished(value(c, prompt, route, detail))
@@ -288,10 +316,16 @@ object Experience {
     fun suggestNext(c: Context, prompt: String): Next? {
         if (!enabled(c) || !suggestOn(c)) return null
         val n = predictNext(episodes(c).takeLast(1500), prompt) ?: return null
-        val v = values(c)["next|${norm(prompt)}|${norm(n.prompt)}"]
+        val k = "next|${norm(prompt)}|${norm(n.prompt)}"
+        val v = values(c)[k]
         if (v != null && v.q < -0.3) return null
+        val now = System.currentTimeMillis()
+        if (now - (suggestedAt[k] ?: 0L) < 6 * 3_600_000L) return null
+        suggestedAt[k] = now
         return n
     }
+
+    private val suggestedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     fun recall(c: Context, prompt: String): String? = if (!enabled(c)) null else recallText(episodes(c).takeLast(2500), prompt, System.currentTimeMillis())
 
@@ -361,6 +395,13 @@ object Experience {
 
     /** Связки с оценками для экрана «Опыт»: лучшие и наказанные. */
     fun ranked(c: Context): List<Pair<String, Value>> = values(c).entries.filter { !it.key.startsWith("next|") }.map { it.key to it.value }
+
+    /** Стереть опыт по твоей просьбе: эпизоды, оценки и привычки. Ассоциации, навыки, сценарии и заметки не трогаются. */
+    @Synchronized
+    fun eraseAll(c: Context) {
+        listOf(episodesFile(c), valuesFile(c), habitsFile(c)).forEach { try { it.delete() } catch (_: Exception) {} }
+        cache = null; valuesCache = null; suggestedAt.clear()
+    }
 
     fun forget(c: Context, key: String) { val v = values(c); v.remove(key); saveValues(c, v) }
 

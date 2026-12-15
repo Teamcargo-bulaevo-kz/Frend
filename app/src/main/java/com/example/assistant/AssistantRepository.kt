@@ -98,11 +98,12 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             pendingGuess = null
             if (System.currentTimeMillis() - g.at < CONFIRM_TTL_MS) {
                 if (Confirm.isYes(prompt)) {
+                    Experience.confirmGuess(context, g.phrase, g.canonical, true)
                     OfflineBrain.addExample(context, g.canonical, g.phrase)
                     val r = resolveCanonical(g.canonical, g.phrase) ?: "Не получилось выполнить."
                     return "$r\n(Запомнил: «${g.phrase}» — это «${guessTitle(g.canonical, g.phrase)}».)"
                 }
-                if (Confirm.isNo(prompt)) return "Понял, не то. Скажи по-другому — или научи: «когда я говорю …, делай …»."
+                if (Confirm.isNo(prompt)) { Experience.confirmGuess(context, g.phrase, g.canonical, false); return "Понял, не то. Скажи по-другому — или научи: «когда я говорю …, делай …»." }
             }
         }
         // Ответ на вопрос «Удалить? Скажи да или нет»
@@ -316,7 +317,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // Уровень 1: фразы, шаблоны и связки, которым ассистент уже научился (у модели или у пользователя)
         runLearned(normalized)?.let { because("learned"); return it }
         // Навыки: «я дома», «доброе утро» и свои
-        withContext(Dispatchers.IO) { OfflineBrain.skillFor(context, prompt) }?.let { because("skill"); return runSkill(it) }
+        withContext(Dispatchers.IO) { OfflineBrain.skillFor(context, prompt) }?.let { val r = runSkill(it); because("skill", it.name); return r }
         // Понималка: команда своими словами («вырубай инет» → «отключи мобильный интернет»), без модели
         understood(prompt, relaxed = false)?.let { return it }
         // Не уверен — переспросить (когда без модели, или когда просили уточнять чаще)
@@ -367,6 +368,12 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         if (Experience.avoid(context, prompt, "understood", match.canonical)) {
             ListenLog.add(context, "опыт", "«$prompt» → «${match.canonical}» — наказано, пропускаю")
             return null
+        }
+        // Метапознание: по этой связке уже было «не то» — не уверен, переспрашиваю (ответ «да» её подтвердит)
+        if (Experience.doubt(context, prompt, "understood", match.canonical) && PromptStore.clarifyLevel(context) != "never") {
+            pendingGuess = Guess(match.canonical, prompt, System.currentTimeMillis())
+            because("guess")
+            return "В прошлый раз я так понял не то. Ты имеешь в виду «${guessTitle(match.canonical, prompt)}»? Скажи «да» или «нет»."
         }
         ListenLog.add(context, "понималка", "«$prompt» → «${match.canonical}» (${"%.2f".format(match.score)})")
         because("understood", "${match.canonical}|${match.score}")

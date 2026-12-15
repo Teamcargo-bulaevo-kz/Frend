@@ -66,7 +66,34 @@ class FlowEditorActivity : KitActivity() {
 
     // ---------------------------------------------------------------- загрузка
 
+    private var restored: android.os.Bundle? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        restored = savedInstanceState
+        super.onCreate(savedInstanceState)
+    }
+
+    /** Поворот экрана или выгрузка из памяти — несохранённая схема не теряется. */
+    override fun onSaveInstanceState(out: android.os.Bundle) {
+        super.onSaveInstanceState(out)
+        out.putString("flow", FlowStep.toJson(steps).toString())
+        out.putStringArray("props", arrayOf(originalName, name, goal, phrases, note, assocId))
+        out.putBoolean("enabled", enabled); out.putBoolean("expanded", expanded); out.putBoolean("dirty", dirty)
+    }
+
     private fun load() {
+        restored?.let { b ->
+            val p = b.getStringArray("props")
+            if (p != null && p.size == 6) {
+                originalName = p[0]; name = p[1]; goal = p[2]; phrases = p[3]; note = p[4]; assocId = p[5]
+                enabled = b.getBoolean("enabled", true); expanded = b.getBoolean("expanded"); dirty = b.getBoolean("dirty")
+                steps += FlowStep.fromJson(try { JSONArray(b.getString("flow") ?: "[]") } catch (_: Exception) { JSONArray() })
+                if (kind == "scenario" && originalName.isNotBlank()) try {
+                    ScreenAgent.scripts(this).firstOrNull { it.name.equals(originalName, true) }?.let { history = JSONObject(it.file.readText()).optJSONArray("history") ?: JSONArray() }
+                } catch (_: Exception) {}
+                return
+            }
+        }
         val n = intent.getStringExtra(EXTRA_NAME)
         when (kind) {
             "skill" -> {

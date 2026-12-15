@@ -468,3 +468,9 @@ This file is the persistent handoff point for every work session on this reposit
 - `PhoneCapabilities`: скан интентов (возможности.json), `hintFor` для модели, `playIn` — MEDIA_PLAY_FROM_SEARCH с пакетом (стоит после сценариев и ассоциаций, не перехватывает их).
 - `AssistantRepository`: запись эпизода после каждой просьбы, похвала/«не то», предложение следующего (`pendingSuggest`), избегание в `understood`, опыт и возможности в `askModel`, фичи open_experience/habits_list/sleep_now. `NightTrainer`: шаг «Сон» + `Insights.review`. UI: вкладка «Опыт», плитка меню, настройки.
 Тесты: `ExperienceTest`. На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: ревью 1.59 (1.60)
+Владелец: «Проверь, продумай, доработай, проверь. Что ещё можно добавить?»
+- Исправлено: дубль эпизода при первой записи (кэш загружался после append), атрибуция навыка (`because("skill")` после `runSkill`), фильтр `recallText` (только неудачи/похвала/не-model), троттлинг `suggestNext` (6 ч на пару), кэш ценностей в памяти, сохранение схемы при пересоздании `FlowEditorActivity` (`FlowStep.toJson/fromJson`).
+- Новое: 👍/👎 в `MessageAdapter` → `Experience.feedback(messageAt)` + `episodeFor`; `Experience.doubtful/doubt` (q < −0,15, не наказано) → переспрос в `understood`; `confirmGuess` для «да/нет» на догадки; `eraseAll`.
+Тесты: `ExperienceTest.reviewFixes160`. На телефоне НЕ проверялось.
