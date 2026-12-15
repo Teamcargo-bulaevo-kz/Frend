@@ -90,11 +90,15 @@ class AssistantService : Service() {
     /** Разблокировка экрана: запланированные сообщения, ждавшие разблокировки, уходят сразу. */
     private var unlock: UnlockReceiver? = null
 
+    /** События обстановки (машина, наушники, зарядка, Wi-Fi) — для ситуаций и привычек. */
+    private var monitor: ContextMonitor? = null
+
     override fun onCreate() {
         super.onCreate()
         try {
             unlock = UnlockReceiver().also { registerReceiver(it, android.content.IntentFilter(Intent.ACTION_USER_PRESENT)) }
         } catch (_: Exception) {}
+        try { monitor = ContextMonitor().also { it.register(this) } } catch (_: Exception) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -128,6 +132,8 @@ class AssistantService : Service() {
         running = false
         unlock?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         unlock = null
+        monitor?.unregister(this)
+        monitor = null
         super.onDestroy()
     }
 }

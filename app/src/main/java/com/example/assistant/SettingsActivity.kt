@@ -11,6 +11,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.launch
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
@@ -52,6 +53,21 @@ class SettingsActivity : AppCompatActivity() {
             prefs.edit().putBoolean("wake_word", false).apply()
             Toast.makeText(this, "Для слова активации нужен доступ к микрофону", Toast.LENGTH_LONG).show()
             recreate()
+        }
+    }
+
+    /** Разрешение на местоположение — только чтобы видеть имя сети Wi-Fi (дом, работа) для ситуаций. */
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Toast.makeText(this, if (granted) "Теперь узнаю твои сети Wi-Fi по имени" else "Без разрешения сеть будет просто «Wi-Fi»", Toast.LENGTH_LONG).show()
+    }
+
+    /** Восстановление из резервной копии: выбор файла. */
+    private val restorePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        Toast.makeText(this, "Восстанавливаю…", Toast.LENGTH_SHORT).show()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            val msg = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Backup.restore(applicationContext, uri) } } catch (e: Exception) { "Не получилось: ${e.message}" }
+            androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity).setTitle("Восстановление").setMessage(msg).setPositiveButton("OK", null).show()
         }
     }
 
@@ -207,6 +223,32 @@ class SettingsActivity : AppCompatActivity() {
             prefs.getBoolean("experience_on", true)) { prefs.edit().putBoolean("experience_on", it).apply() }
         addSwitch("Предлагать следующее по привычке", "«Обычно после этого ты просишь … Сделать?» — «да» усиливает привычку, «нет» ослабляет",
             prefs.getBoolean("experience_suggest", true)) { prefs.edit().putBoolean("experience_suggest", it).apply() }
+        addSwitch("Учитывать обстановку", "Где ты (свой Wi-Fi, машина по Bluetooth), наушники, зарядка, какое приложение было открыто — чтобы понимать «это», «погромче», «закрой» по ситуации",
+            prefs.getBoolean("context_on", true)) { prefs.edit().putBoolean("context_on", it).apply() }
+        addSwitch("Учиться на моих действиях", "Какие приложения ты открываешь сам и что делаешь после событий (только названия, без содержимого; банки не записываются)",
+            prefs.getBoolean("observe_on", true)) { prefs.edit().putBoolean("observe_on", it).apply() }
+        addSwitch("Ситуации", "Подключилась машина, наушники, зарядка, пришёл в свой Wi-Fi — делать или предлагать то, что ты обычно делаешь",
+            prefs.getBoolean("situations_on", true)) { prefs.edit().putBoolean("situations_on", it).apply() }
+        addSwitch("Самопроверка перед важным", "Сообщение, переключение сети, действия на экране: если такого раньше не было и цель не названа — сначала показать план",
+            prefs.getBoolean("self_check", true)) { prefs.edit().putBoolean("self_check", it).apply() }
+        addSwitch("Отчёт за неделю", "Раз в неделю ночью — итоги: что получалось, чему научился, привычки (уведомление и в чате)",
+            prefs.getBoolean("weekly_report", true)) { prefs.edit().putBoolean("weekly_report", it).apply() }
+        addAction("📶 Узнавать сети Wi-Fi по имени", "Android показывает имя сети только с разрешением на местоположение. Нужно для ситуаций «дома» и «на работе»") {
+            locationPermission.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        addAction("💾 Сохранить всё выученное в файл", "Опыт, ассоциации, навыки, сценарии, знания о приложениях, настройки (без ключей) и заметки — в Assistant/Резерв") {
+            Toast.makeText(this, "Сохраняю…", Toast.LENGTH_SHORT).show()
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                val msg = try {
+                    val (f, what) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Backup.export(applicationContext) }
+                    "Сохранил: ${f.absolutePath}\n$what.\nПеренеси файл на другой телефон или храни как копию."
+                } catch (e: Exception) { "Не получилось: ${e.message}" }
+                androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity).setTitle("Резервная копия").setMessage(msg).setPositiveButton("OK", null).show()
+            }
+        }
+        addAction("📂 Восстановить из копии", "Выбери файл frend-….zip. Заменяемые файлы отложу в «Резерв/до восстановления» — ничего не потеряется") {
+            restorePicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+        }
         addAction("🧠 Опыт: привычки, оценки, выводы", "Кривая обучения и что умеют приложения телефона") {
             startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3))
         }

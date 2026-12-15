@@ -91,6 +91,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
     private var lastAssocId: String? = null
 
+    /** Обстановка на момент просьбы (место, наушники, открытое приложение) — для опыта и понимания. */
+    private var snapshot = ContextSense.Snapshot()
+    private fun selfCheckOn() = context.getSharedPreferences("assistant_prefs", android.content.Context.MODE_PRIVATE).getBoolean("self_check", true)
+    private fun contextOn() = context.getSharedPreferences("assistant_prefs", android.content.Context.MODE_PRIVATE).getBoolean("context_on", true)
+
     suspend fun handle(prompt: String, fromVoice: Boolean = false): String {
         currentPrompt = prompt
         // Ответ на «Ты имел в виду …?»: да — делаем и запоминаем фразу, нет — просим сказать иначе
@@ -164,6 +169,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         asks.clear()
         AutoSend.takeRequest()
         route = ""; routeDetail = ""; toolsUsed.clear()
+        snapshot = if (contextOn()) try { withContext(Dispatchers.IO) { ContextSense.current(context) } } catch (_: Exception) { ContextSense.Snapshot() } else ContextSense.Snapshot()
         var raw = handleInner(prompt, fromVoice)
         val failed = Lessons.looksFailed(raw)
         if (failed) Lessons.add(context, "fail", prompt, raw)
@@ -175,7 +181,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             lastAutoAssoc = learnFromRephrase(prompt, failed)
             // Эпизод в память опыта: как понял, что сделал, чем кончилось (награда и ошибка предсказания)
             try {
-                Experience.record(context, prompt, if (route == "feature") "feature" else route.ifBlank { "model" }, routeDetail, toolsUsed, !failed, raw, prevPrompt)
+                Experience.record(context, prompt, if (route == "feature") "feature" else route.ifBlank { "model" }, routeDetail, toolsUsed, !failed, raw, prevPrompt, ContextSense.tag(snapshot))
                 if (!failed && asks.isEmpty() && pendingGuess == null && route in Decisions.concreteRoutes + "capability")
                     Experience.suggestNext(context, prompt)?.let { n ->
                         pendingSuggest = Suggest(prompt, n.prompt, System.currentTimeMillis())
@@ -431,6 +437,25 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 else "Твои привычки:\n" + h.take(8).joinToString("\n") { "• «${it.prompt}» около ${Experience.hhmm(it.minuteOfDay)}" + (if (it.weekdaysOnly) " по будням" else "") + " (${it.days} дн.)" } +
                     "\nСделать какую-то сам каждый день — «Обучение → Опыт»."
             }
+            "weekly_report" -> withContext(Dispatchers.IO) { WeeklyReport.make(context) }
+            "backup_now" -> withContext(Dispatchers.IO) {
+                val (f, what) = Backup.export(context)
+                "Сохранил всё выученное в файл «${f.name}» (${f.parentFile?.name}): $what. Восстановить: Настройки → Самообучение → «Восстановить из копии»."
+            }
+            "context_now" -> withContext(Dispatchers.IO) {
+                ContextSense.invalidate()
+                val s = ContextSense.current(context)
+                val d = ContextSense.describe(s).ifBlank { "ничего особенного не вижу" }
+                "Сейчас: $d." + (if (s.net == "wifi" && s.ssid.isBlank()) "\nИмя сети Wi-Fi не вижу — дай разрешение на местоположение (Настройки → Самообучение), чтобы я узнавал дом и работу." else "")
+            }
+            "situations_list" -> withContext(Dispatchers.IO) {
+                val rules = Situations.rules(context)
+                val learned = try { Observations.habits(context) } catch (_: Exception) { emptyList() }
+                val lines = rules.map { "• когда ${Observations.eventWords(it.event)} → «${it.command}» (" + (when (it.mode) { "auto" -> "делаю сам"; "ask" -> "спрашиваю"; else -> "выключено" }) + ")" } +
+                    learned.filter { h -> rules.none { it.event == h.event } }.take(5).map { "• заметил: когда ${Observations.eventWords(it.event)}, ты обычно «${it.command}» (${it.days} из ${it.eventDays} дн.)" }
+                if (lines.isEmpty()) "Ситуаций пока нет. Я замечаю, что ты делаешь после того, как подключаешь машину, наушники, зарядку или приходишь в свой Wi-Fi, — через несколько дней предложу делать это сам."
+                else "Ситуации:\n" + lines.joinToString("\n") + "\nНастроить — «Обучение → Опыт»."
+            }
             "sleep_now" -> withContext(Dispatchers.IO) {
                 val lines = Experience.sleep(context) + PhoneCapabilities.scan(context)
                 "Разобрал опыт:\n" + lines.joinToString("\n") { "• $it" }
@@ -648,7 +673,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Опыт: похожие прошлые просьбы и чем кончилось; что умеет упомянутое приложение
-            listOfNotNull(try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null })
+            listOfNotNull(ContextSense.hintText(snapshot), try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null })
                 .joinToString("\n").ifBlank { null }?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Что известно о приложениях из просьбы и команды своих приложений (Frend Connect)
             try { AppCatalog.hintFor(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) } } catch (_: Exception) {}
@@ -872,6 +897,12 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         if (name in QuestionGuard.changing && QuestionGuard.isQuestion(currentPrompt)) {
             val topic = QuestionGuard.statusTopic(currentPrompt) ?: "toggles"
             return "Ты спросил — ничего не переключаю. " + withContext(Dispatchers.IO) { DeviceActions.report(context, topic) }
+        }
+        // Самопроверка: модель сама решила сделать важное, а такого ещё не было и цель в просьбе не названа — сначала план
+        if (!confirmed && route == "model" && selfCheckOn() &&
+            SelfCheck.needsCheck(name, a, currentPrompt, try { Experience.episodes(context).takeLast(2000) } catch (_: Exception) { emptyList() })) {
+            asks.add(PendingAction(name, a))
+            return SelfCheck.question(name, a)
         }
         toolsUsed += name
         val result = executeRaw(name, a, confirmed)

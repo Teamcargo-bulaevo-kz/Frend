@@ -171,8 +171,11 @@ class LearningActivity : KitActivity() {
             val now = System.currentTimeMillis()
             val data = withContext(Dispatchers.IO) {
                 val eps = Experience.episodes(applicationContext)
-                listOf(eps, Experience.curve(eps, now, 14), Experience.habits(eps, now), Experience.ranked(applicationContext),
-                    Insights.current(applicationContext), PhoneCapabilities.saved(applicationContext))
+                val obs = Observations.all(applicationContext)
+                listOf(eps, Experience.curve(eps, now, 14), Experience.habits((eps + Observations.asEpisodes(obs)).sortedBy { it.at }, now), Experience.ranked(applicationContext),
+                    Insights.current(applicationContext), PhoneCapabilities.saved(applicationContext),
+                    Situations.rules(applicationContext), Observations.situational(obs, eps, now), obs,
+                    ContextSense.describe(ContextSense.current(applicationContext)))
             }
             @Suppress("UNCHECKED_CAST") val eps = data[0] as List<Experience.Episode>
             @Suppress("UNCHECKED_CAST") val curve = data[1] as List<Experience.Day>
@@ -180,6 +183,10 @@ class LearningActivity : KitActivity() {
             @Suppress("UNCHECKED_CAST") val ranked = data[3] as List<Pair<String, Experience.Value>>
             @Suppress("UNCHECKED_CAST") val rules = data[4] as List<Pair<String, Int>>
             @Suppress("UNCHECKED_CAST") val caps = data[5] as List<PhoneCapabilities.Cap>
+            @Suppress("UNCHECKED_CAST") val sitRules = data[6] as List<Situations.Rule>
+            @Suppress("UNCHECKED_CAST") val sitLearned = data[7] as List<Observations.SitHabit>
+            @Suppress("UNCHECKED_CAST") val obs = data[8] as List<Observations.Obs>
+            val around = data[9] as String
 
             val c = card()
             val week = Experience.rate(curve.takeLast(7)); val prev = Experience.rate(curve.take(7))
@@ -188,6 +195,15 @@ class LearningActivity : KitActivity() {
             curve.filter { it.total > 0 }.takeLast(10).forEach { d ->
                 val r = d.ok.toDouble() / d.total
                 c.addView(label("${d.label.padEnd(6)} " + "▇".repeat((r * 10).toInt().coerceAtLeast(1)) + " ${(r * 100).toInt()}% (${d.total})", 12.5f, dim = true).apply { typeface = android.graphics.Typeface.MONOSPACE })
+            }
+            if (around.isNotBlank()) c.addView(label("Сейчас: $around", 12.5f, dim = true))
+            button("📅 Отчёт за неделю (в чат, с графиками)") {
+                ui.launch {
+                    val text = withContext(Dispatchers.IO) { WeeklyReport.make(applicationContext) }
+                    withContext(Dispatchers.IO) { ChatHistory.append(applicationContext, "assistant", text) }
+                    ChatHistory.onChanged?.invoke()
+                    startActivity(android.content.Intent(this@LearningActivity, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                }
             }
             button("🌙 Перебрать опыт сейчас (сон без экрана)") {
                 ui.launch {
@@ -210,6 +226,33 @@ class LearningActivity : KitActivity() {
                     }
                 }
             }
+
+            section("Ситуации", "Что делать, когда подключается машина или наушники, ставишь на зарядку, приходишь в свой Wi-Fi. " +
+                "«Сам» — делаю молча, «спрошу» — уведомление с кнопкой. Нажми — режим, удержи — удалить.")
+            sitRules.forEach { rule ->
+                val mode = when (rule.mode) { "auto" -> "делаю сам"; "ask" -> "спрошу"; else -> "выключено" }
+                row(if (rule.mode == "off") "⏸" else "⚡", "Когда ${Observations.eventWords(rule.event)}", "→ «${rule.command}» · $mode",
+                    onLong = { confirm("Удалить ситуацию?") { Situations.remove(this@LearningActivity, rule.id); rebuild() } }) {
+                    val modes = arrayOf("auto", "ask", "off")
+                    AlertDialog.Builder(this@LearningActivity).setTitle("«${rule.command}»")
+                        .setItems(arrayOf("Делать сам", "Спрашивать уведомлением", "Выключить")) { _, i -> Situations.setMode(this@LearningActivity, rule.id, modes[i]); rebuild() }.show()
+                }
+            }
+            sitLearned.filter { h -> sitRules.none { it.event == h.event && TextMatch.normalize(it.command) == TextMatch.normalize(h.command) } }.take(8).forEach { h ->
+                row("👀", "Заметил: когда ${Observations.eventWords(h.event)}", "ты обычно «${h.command}» · ${h.days} из ${h.eventDays} дн. Нажми — сделать правилом") {
+                    AlertDialog.Builder(this@LearningActivity).setTitle("«${h.command}»").setMessage("Когда ${Observations.eventWords(h.event)}:")
+                        .setPositiveButton("Делать сам") { _, _ -> Situations.add(this@LearningActivity, h.event, h.command, "auto"); rebuild() }
+                        .setNeutralButton("Спрашивать") { _, _ -> Situations.add(this@LearningActivity, h.event, h.command, "ask"); rebuild() }
+                        .setNegativeButton("Не предлагать") { _, _ -> Situations.decline(this@LearningActivity, h.event, h.command); rebuild() }.show()
+                }
+            }
+            if (sitRules.isEmpty() && sitLearned.isEmpty()) content.addView(label("Пока нет: через несколько дней замечу, что ты делаешь после этих событий, и предложу.", 13.5f, dim = true))
+            button("➕ Своя ситуация") { newSituation(obs) }
+
+            val weekApps = Observations.topApps(obs, System.currentTimeMillis() - 7 * 86_400_000L, 6)
+            section("Мои действия без команд", "Какие приложения ты открываешь сам (только названия; банки и личное не записываю). Из этого — привычки и ситуации. Выключить — в Настройках.")
+            content.addView(label(if (weekApps.isEmpty()) "Пока ничего — нужен «Доступ к статистике использования» (Настройки → Разрешения)." else
+                "За неделю: " + weekApps.joinToString(", ") { "${it.first} ×${it.second}" }, 13.5f, dim = weekApps.isEmpty()))
 
             section("Выводы из опыта", "Правила, которые я вывел сам. Цифра — голоса: подтвердилось — растёт, мешало — падает, до нуля — забываю. Нажми — «за»/«против», удержи — удалить.")
             if (rules.isEmpty()) content.addView(label("Пока нет — появятся после ночного обучения.", 13.5f, dim = true))
@@ -239,6 +282,22 @@ class LearningActivity : KitActivity() {
             if (caps.isEmpty()) content.addView(label("Ещё не сканировал — нажми «Перебрать опыт сейчас».", 13.5f, dim = true))
             caps.filter { it.apps.isNotEmpty() }.forEach { cap -> row("🧩", cap.title, cap.apps.take(8).joinToString(", ") { it.label }) { } }
         }
+    }
+
+    /** Своя ситуация: событие из уже виденных (или общее) + команда. */
+    private fun newSituation(obs: List<Observations.Obs>) {
+        val seen = obs.filter { it.kind == "event" }.map { it.value }.distinct().takeLast(12)
+        val events = (listOf("hp_on", "hp_off", "charge_on", "charge_off") + seen).distinct()
+        AlertDialog.Builder(this).setTitle("Когда…")
+            .setItems(events.map { Observations.eventWords(it) }.toTypedArray()) { _, i ->
+                val ev = events[i]
+                val input = android.widget.EditText(this).apply { hint = "например: включи музыку" }
+                AlertDialog.Builder(this).setTitle(Observations.eventWords(ev).replaceFirstChar { it.uppercase() } + " — что сделать?")
+                    .setView(input)
+                    .setPositiveButton("Делать сам") { _, _ -> input.text.toString().trim().takeIf { it.isNotBlank() }?.let { Situations.add(this, ev, it, "auto"); rebuild() } }
+                    .setNeutralButton("Спрашивать") { _, _ -> input.text.toString().trim().takeIf { it.isNotBlank() }?.let { Situations.add(this, ev, it, "ask"); rebuild() } }
+                    .setNegativeButton("Отмена", null).show()
+            }.show()
     }
 
     private fun thoughts() {

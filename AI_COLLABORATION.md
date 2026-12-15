@@ -474,3 +474,16 @@ This file is the persistent handoff point for every work session on this reposit
 - Исправлено: дубль эпизода при первой записи (кэш загружался после append), атрибуция навыка (`because("skill")` после `runSkill`), фильтр `recallText` (только неудачи/похвала/не-model), троттлинг `suggestNext` (6 ч на пару), кэш ценностей в памяти, сохранение схемы при пересоздании `FlowEditorActivity` (`FlowStep.toJson/fromJson`).
 - Новое: 👍/👎 в `MessageAdapter` → `Experience.feedback(messageAt)` + `episodeFor`; `Experience.doubtful/doubt` (q < −0,15, не наказано) → переспрос в `understood`; `confirmGuess` для «да/нет» на догадки; `eraseAll`.
 Тесты: `ExperienceTest.reviewFixes160`. На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: обстановка, ситуации, наблюдения, отчёт, резерв, самопроверка (1.61)
+Владелец: «с первого по 7 всё делай» (из предложенного после 1.60) + интерактивность и камера (следующие версии).
+- `ContextSense`: снимок (сеть/SSID с ACCESS_FINE_LOCATION, A2DP-устройство через AudioManager, проводные наушники, зарядка, последнее приложение до ассистента через UsageEvents), `tag`/`placeOf`, `hintText` → системное сообщение в `askModel`. Снимок берётся в начале `handle` (`snapshot`), выключатель `context_on`.
+- `Experience`: `Episode.ctx` (JSON "c"), местные оценки `localKey = key|@place`, `pick` (местной верим при n ≥ 2), `valueHere` для `avoid/doubt`, бонус вспоминания за то же место; местные ключи не участвуют в разучивании и списке оценок; `reload()`.
+- `Observations` (наблюдения.jsonl, до 3000): event/app/alarm, `situational` (событие → удачная просьба или открытое приложение за 10 мин, ≥3 дней и ≥50% дней события), `asEpisodes` (route "observed" — пассивный для ценностей, но идёт в `habits`).
+- `ActionWatcher`: UsageEvents MOVE_TO_FOREGROUND, только с ярлыком, без чувствительных/своего/лаунчера, раз в 30 мин на приложение. `ContextMonitor` (в `AssistantService`): ACL Bluetooth, HEADSET_PLUG, питание, Wi-Fi (переходы по имени), NEXT_ALARM_CLOCK_CHANGED, скан приложений раз в 10 мин.
+- `Situations` (ситуации.json): правила auto/ask/off, `decide` (правила важнее привычек; отклонённые в `sit_declined`), уведомление с кнопками → `SituationReceiver`.
+- `WeeklyReport`: `build` с графиками (VisualSpec), `maybeSend` в ночном обучении (раз в 6+ дней, первая неделя копит), фича `weekly_report`.
+- `Backup`: zip База/Навыки/Сценарии/Приложения + prefs (без ключей/токенов) + заметки; восстановление с защитой от zip-slip, откладывание заменяемых файлов, заметки без дублей.
+- `SelfCheck` в `execute` (только route "model", не confirmed): важные инструменты, `familiar` по похожим эпизодам, `mentioned` по основе слова / плитке QuickSettings → `asks` + план.
+- Фичи: weekly_report, backup_now, context_now, situations_list (+ features.tsv). UI: «Опыт» (сейчас, отчёт, ситуации, действия), Настройки (5 переключателей, имя Wi-Fi, копия/восстановление).
+Тесты: `ContextAndSituationsTest`. На телефоне НЕ проверялось.

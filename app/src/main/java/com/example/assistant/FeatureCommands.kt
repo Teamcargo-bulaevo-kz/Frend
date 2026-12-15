@@ -38,7 +38,11 @@ object FeatureCommands {
         "открой схемы алгоритмов" to "open_flows",
         "покажи свой опыт" to "open_experience",
         "мои привычки" to "habits_list",
-        "перебери опыт" to "sleep_now"
+        "перебери опыт" to "sleep_now",
+        "отчет за неделю" to "weekly_report",
+        "сделай резервную копию" to "backup_now",
+        "что вокруг" to "context_now",
+        "мои ситуации" to "situations_list"
     )
 
     val canonicals: Set<String> get() = canon.keys
@@ -52,6 +56,8 @@ object FeatureCommands {
             Regex("^(не переспрашивай|не уточняй|хватит переспрашивать)$").matches(t) -> "clarify_never"
             t == "открой проводник ассистента" || t == "открой проводник файлов" -> "open_explorer"
             t == "открой меню" || t == "покажи меню" -> "open_hub"
+            Regex("^(покажи |сделай |дай )?(отчет|итоги) (за|по) недел[юиь]$").matches(t) -> "weekly_report"
+            Regex("^(сделай |сохрани )?(резервную копию|бэкап|бекап)( всего| всего выученного)?$").matches(t) -> "backup_now"
             Regex("^(а )?(почему|зачем|с чего) (ты )?(так )?(сделал|ответил|решил|это сделал|это включил|включил|открыл)$").matches(t) -> "explain_last"
             else -> null
         }

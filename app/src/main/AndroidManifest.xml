@@ -44,6 +44,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Имя домашней сети Wi-Fi для ситуаций («пришёл домой»): Android отдаёт его только с этим разрешением -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Только чтобы точно знать, включён ли мобильный интернет (переключатели голосом) -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -277,6 +280,10 @@
 
         <receiver
             android:name=".NightReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".SituationReceiver"
             android:exported="false" />
 
         <service

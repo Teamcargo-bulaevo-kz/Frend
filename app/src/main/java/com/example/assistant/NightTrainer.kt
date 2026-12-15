@@ -139,6 +139,7 @@ object NightTrainer {
                 val client = GroqClient(BuildConfig.GROQ_API_KEY, context)
                 lines += try { OfflineBrain.train(context, client).substringBefore(". ") } catch (e: Exception) { "Понималка: не вышло (${e.message})" }
             }
+            try { WeeklyReport.maybeSend(context)?.let { lines += it } } catch (_: Exception) {}
             if (ScreenAgent.stopped()) lines += "Остановлено по кнопке «Стоп»."
             prefs.edit().putLong("night_last", System.currentTimeMillis()).apply()
             if (ui) withContext(Dispatchers.Main) { AssistantAccessibilityService.instance?.globalAction("home") }

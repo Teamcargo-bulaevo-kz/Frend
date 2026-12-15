@@ -33,7 +33,9 @@ object Experience {
 
     data class Episode(
         val at: Long, val prompt: String, val route: String, val detail: String, val tools: List<String>,
-        val ok: Boolean, val reward: Double, val surprise: Double, val prev: String, val answer: String
+        val ok: Boolean, val reward: Double, val surprise: Double, val prev: String, val answer: String,
+        /** Обстановка: место, наушники, зарядка, открытое приложение (ContextSense.tag). */
+        val ctx: String = ""
     )
 
     data class Value(val q: Double, val n: Int, val last: Long)
@@ -49,13 +51,21 @@ object Experience {
     private fun norm(t: String) = TextMatch.normalize(t).replace('ё', 'е')
 
     /** Пути, которые не являются действием (переспросил, объяснил) — по ним не учимся. */
-    private val passiveRoutes = setOf("guess", "explain", "feedback")
+    private val passiveRoutes = setOf("guess", "explain", "feedback", "observed")
 
     /** Ключ связки «фраза → как понял». Для понималки — канон без уверенности. */
     fun key(prompt: String, route: String, detail: String): String {
         val d = if (route == "understood") detail.substringBefore('|') else detail.take(80)
         return "${norm(prompt)}|$route|$d"
     }
+
+    /** Ключ той же связки в конкретном месте: в машине «погромче» может значить другое, чем дома. */
+    fun localKey(k: String, place: String): String? = if (place.isBlank()) null else "$k|@$place"
+
+    fun isLocal(k: String) = k.contains("|@")
+
+    /** Какой оценке верить: местной, если в этом месте уже было хотя бы 2 раза, иначе общей. */
+    fun pick(general: Value?, local: Value?): Value? = if (local != null && local.n >= 2) local else general
 
     /** Начальная награда по исходу: выполнено +0,5 (подтвердится похвалой или молчанием), неудача −1. */
     fun rewardFor(ok: Boolean, route: String): Double = when {
@@ -83,24 +93,26 @@ object Experience {
     }
 
     /** Насколько эпизод стоит вспомнить для этой просьбы: близость + свежесть + важность. */
-    fun recallScore(e: Episode, prompt: String, now: Long): Double {
+    fun recallScore(e: Episode, prompt: String, now: Long, place: String = ""): Double {
         val rel = TextMatch.similarity(norm(e.prompt), norm(prompt))
         if (rel < 0.5) return 0.0
         val ageDays = (now - e.at).coerceAtLeast(0) / 86_400_000.0
-        return rel + 0.3 * exp(-ageDays / 14.0) + 0.3 * minOf(1.0, abs(e.reward))
+        val here = if (place.isNotBlank() && ContextSense.placeOf(e.ctx) == place) 0.15 else 0.0
+        return rel + 0.3 * exp(-ageDays / 14.0) + 0.3 * minOf(1.0, abs(e.reward)) + here
     }
 
     /** Текст для модели: похожие прошлые просьбы и чем кончилось. null — нечего вспомнить. */
-    fun recallText(episodes: List<Episode>, prompt: String, now: Long, k: Int = 4): String? {
+    fun recallText(episodes: List<Episode>, prompt: String, now: Long, k: Int = 4, place: String = ""): String? {
         val p = norm(prompt)
         val top = episodes.asSequence().filter { it.route !in passiveRoutes && norm(it.prompt) != "" && (it.route != "model" || it.reward < 0 || it.reward >= 0.9) }
-            .map { it to recallScore(it, prompt, now) }.filter { it.second > 0 }
+            .map { it to recallScore(it, prompt, now, place) }.filter { it.second > 0 }
             .sortedByDescending { it.second }.map { it.first }
             .distinctBy { norm(it.prompt) + it.ok }.take(k).toList()
         if (top.isEmpty() || top.all { norm(it.prompt) == p && it.ok && it.reward >= 0.5 && it.route != "model" }) return null
         return "ТВОЙ ОПЫТ с похожими просьбами (учитывай: повтори то, что сработало, не повторяй ошибок):\n" + top.joinToString("\n") { e ->
             (if (e.ok && e.reward >= 0) "✓" else "✗") + " «${e.prompt.take(80)}» → " + routeWord(e) +
                 (if (e.tools.isNotEmpty()) " [${e.tools.distinct().joinToString(",")}]" else "") +
+                (ContextSense.placeWords(ContextSense.placeOf(e.ctx)).takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") +
                 ": " + e.answer.take(90).replace('\n', ' ') + if (e.reward <= -0.9) " (пользователь сказал «не то»/не вышло)" else if (e.reward >= 0.9) " (пользователь похвалил)" else ""
         }
     }
@@ -117,7 +129,7 @@ object Experience {
 
     /** Привычки: одна и та же просьба в одно и то же время в разные дни (за последние 3 недели). */
     fun habits(episodes: List<Episode>, now: Long): List<Habit> {
-        val recent = episodes.filter { it.ok && it.reward > 0 && it.route !in passiveRoutes && it.route != "schedule" && now - it.at < 21 * 86_400_000L }
+        val recent = episodes.filter { it.ok && it.reward > 0 && (it.route !in passiveRoutes || it.route == "observed") && it.route != "schedule" && now - it.at < 21 * 86_400_000L }
         if (recent.isEmpty()) return emptyList()
         val observedDays = recent.map { dayIndex(it.at) }.distinct().size.coerceAtLeast(7)
         val out = ArrayList<Habit>()
@@ -186,10 +198,11 @@ object Experience {
 
     fun toJson(e: Episode): JSONObject = JSONObject().put("at", e.at).put("p", e.prompt).put("r", e.route).put("d", e.detail)
         .put("t", JSONArray(e.tools)).put("ok", e.ok).put("rw", e.reward).put("s", e.surprise).put("prev", e.prev).put("a", e.answer)
+        .also { if (e.ctx.isNotBlank()) it.put("c", e.ctx) }
 
     fun parse(o: JSONObject): Episode = Episode(o.optLong("at"), o.optString("p"), o.optString("r"), o.optString("d"),
         o.optJSONArray("t")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty(), o.optBoolean("ok"),
-        o.optDouble("rw", 0.0), o.optDouble("s", 0.0), o.optString("prev"), o.optString("a"))
+        o.optDouble("rw", 0.0), o.optDouble("s", 0.0), o.optString("prev"), o.optString("a"), o.optString("c"))
 
     fun parseLines(text: String): List<Episode> = text.lineSequence().mapNotNull { l ->
         if (l.isBlank()) null else try { parse(JSONObject(l)) } catch (_: Exception) { null }
@@ -246,7 +259,7 @@ object Experience {
 
     /** Записать эпизод (после каждой просьбы). Возвращает ошибку предсказания. */
     @Synchronized
-    fun record(c: Context, prompt: String, route: String, detail: String, tools: List<String>, ok: Boolean, answer: String, prev: String): Double {
+    fun record(c: Context, prompt: String, route: String, detail: String, tools: List<String>, ok: Boolean, answer: String, prev: String, ctx: String = ""): Double {
         if (!enabled(c) || prompt.isBlank()) return 0.0
         val now = System.currentTimeMillis()
         val r = rewardFor(ok, route)
@@ -255,9 +268,10 @@ object Experience {
             val vals = values(c)
             val k = key(prompt, route, detail)
             val (nv, d) = learn(vals[k], r, now); vals[k] = nv; rpe = d
+            localKey(k, ContextSense.placeOf(ctx))?.let { lk -> vals[lk] = learn(vals[lk], r, now).first }
             saveValues(c, vals)
         }
-        val e = Episode(now, prompt.take(200), route, detail.take(120), tools.distinct().take(8), ok, r, rpe, prev.take(200), VisualSpec.plain(answer).take(160))
+        val e = Episode(now, prompt.take(200), route, detail.take(120), tools.distinct().take(8), ok, r, rpe, prev.take(200), VisualSpec.plain(answer).take(160), ctx.take(120))
         try {
             episodes(c) // сначала загрузить старое, иначе новый эпизод попал бы в память дважды
             episodesFile(c).appendText(toJson(e).toString() + "\n")
@@ -278,7 +292,13 @@ object Experience {
         // Поправка: как будто сразу получили настоящую награду
         val corrected = v?.let { it.copy(q = (it.q + maxOf(0.15, 1.0 / it.n) * (reward - last.reward)).coerceIn(-1.0, 1.0), last = System.currentTimeMillis()) }
             ?: learn(null, reward, System.currentTimeMillis()).first
-        vals[k] = corrected; saveValues(c, vals)
+        vals[k] = corrected
+        localKey(k, ContextSense.placeOf(last.ctx))?.let { lk ->
+            val lv = vals[lk]
+            vals[lk] = lv?.let { it.copy(q = (it.q + maxOf(0.15, 1.0 / it.n) * (reward - last.reward)).coerceIn(-1.0, 1.0), last = System.currentTimeMillis()) }
+                ?: learn(null, reward, System.currentTimeMillis()).first
+        }
+        saveValues(c, vals)
         val updated = last.copy(reward = reward, ok = reward > 0 && last.ok, surprise = last.surprise + (reward - last.reward))
         val idx = list.lastIndexOf(last)
         rewriteEpisodes(c, list.toMutableList().also { it[idx] = updated })
@@ -301,10 +321,17 @@ object Experience {
     /** Метапознание: связка ненадёжна (были «не то», но ещё не наказана) — лучше переспросить, чем сделать. */
     fun doubtful(v: Value?): Boolean = v != null && v.q < -0.15 && !punished(v)
 
-    fun doubt(c: Context, prompt: String, route: String, detail: String): Boolean = enabled(c) && doubtful(value(c, prompt, route, detail))
+    /** Оценка связки с учётом места, где ты сейчас. */
+    fun valueHere(c: Context, prompt: String, route: String, detail: String): Value? {
+        val vals = values(c); val k = key(prompt, route, detail)
+        val place = try { ContextSense.place(ContextSense.current(c)) } catch (_: Exception) { "" }
+        return pick(vals[k], localKey(k, place)?.let { vals[it] })
+    }
+
+    fun doubt(c: Context, prompt: String, route: String, detail: String): Boolean = enabled(c) && doubtful(valueHere(c, prompt, route, detail))
 
     /** Связка «фраза → канон понималки» наказана — не выполнять её, пусть решит модель. */
-    fun avoid(c: Context, prompt: String, route: String, detail: String): Boolean = enabled(c) && punished(value(c, prompt, route, detail))
+    fun avoid(c: Context, prompt: String, route: String, detail: String): Boolean = enabled(c) && punished(valueHere(c, prompt, route, detail))
 
     /** Принятое/отклонённое предложение «обычно дальше ты просишь …» — усиливает или ослабляет связь. */
     fun nextFeedback(c: Context, from: String, to: String, accepted: Boolean) {
@@ -327,7 +354,8 @@ object Experience {
 
     private val suggestedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    fun recall(c: Context, prompt: String): String? = if (!enabled(c)) null else recallText(episodes(c).takeLast(2500), prompt, System.currentTimeMillis())
+    fun recall(c: Context, prompt: String): String? = if (!enabled(c)) null else
+        recallText(episodes(c).takeLast(2500), prompt, System.currentTimeMillis(), place = try { ContextSense.place(ContextSense.current(c)) } catch (_: Exception) { "" })
 
     // ---------------------------------------------------------------- сон
 
@@ -346,7 +374,7 @@ object Experience {
         var unlearned = 0
         val userEx = OfflineBrain.userExamples(c)
         for ((k, v) in before) {
-            if (!punished(v)) continue
+            if (!punished(v) || isLocal(k)) continue
             val parts = k.split('|'); if (parts.size < 3) continue
             val (phrase, route, detail) = Triple(parts[0], parts[1], parts[2])
             if (route == "understood") userEx[detail]?.let { list ->
@@ -355,7 +383,7 @@ object Experience {
         }
         // Свои автоматические ассоциации, которые срабатывают плохо
         Associations.all(c).filter { it.auto }.forEach { a ->
-            val bad = a.phrases.any { p -> before.entries.any { (k, v) -> k.startsWith("${norm(p)}|assoc|") && punished(v) } }
+            val bad = a.phrases.any { p -> before.entries.any { (k, v) -> k.startsWith("${norm(p)}|assoc|") && !isLocal(k) && punished(v) } }
             if (bad) { Associations.remove(c, a.id); unlearned++ }
         }
         if (unlearned > 0) out += "Разучил неудачных связок: $unlearned (за них ты говорил «не то»)."
@@ -364,7 +392,9 @@ object Experience {
         saveValues(c, after)
         if (before.size - after.size > 0) out += "Забыл давно неиспользуемых оценок: ${before.size - after.size}."
         // 3. Привычки
-        val habits = habits(eps, now)
+        // и по твоим действиям без команд (какие приложения открываешь в одно и то же время)
+        val observed = try { Observations.asEpisodes(Observations.all(c)) } catch (_: Exception) { emptyList() }
+        val habits = habits((eps + observed).sortedBy { it.at }, now)
         saveHabits(c, habits)
         if (habits.isNotEmpty()) out += "Привычки: " + habits.take(3).joinToString("; ") { "«${it.prompt}» около ${hhmm(it.minuteOfDay)}" + if (it.weekdaysOnly) " по будням" else "" }
         // 4. Программа обучения: то, что не вышло на экране дважды за 2 недели, — задача на обучение (не больше 2 за ночь)
@@ -394,16 +424,21 @@ object Experience {
     } catch (_: Exception) { habits(episodes(c), System.currentTimeMillis()) }
 
     /** Связки с оценками для экрана «Опыт»: лучшие и наказанные. */
-    fun ranked(c: Context): List<Pair<String, Value>> = values(c).entries.filter { !it.key.startsWith("next|") }.map { it.key to it.value }
+    fun ranked(c: Context): List<Pair<String, Value>> = values(c).entries.filter { !it.key.startsWith("next|") && !isLocal(it.key) }.map { it.key to it.value }
 
     /** Стереть опыт по твоей просьбе: эпизоды, оценки и привычки. Ассоциации, навыки, сценарии и заметки не трогаются. */
     @Synchronized
     fun eraseAll(c: Context) {
         listOf(episodesFile(c), valuesFile(c), habitsFile(c)).forEach { try { it.delete() } catch (_: Exception) {} }
+        Observations.eraseAll(c)
         cache = null; valuesCache = null; suggestedAt.clear()
     }
 
-    fun forget(c: Context, key: String) { val v = values(c); v.remove(key); saveValues(c, v) }
+    /** После восстановления из копии — перечитать файлы. */
+    @Synchronized
+    fun reload() { cache = null; valuesCache = null }
+
+    fun forget(c: Context, key: String) { val v = values(c); v.remove(key); v.keys.removeAll { it.startsWith("$key|@") }; saveValues(c, v) }
 
     /** Человеческое название связки: «вырубай инет → понималка: отключи мобильный интернет». */
     fun describeKey(k: String): String {
