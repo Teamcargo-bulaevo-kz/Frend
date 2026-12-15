@@ -47,6 +47,9 @@
     <!-- Имя домашней сети Wi-Fi для ситуаций («пришёл домой»): Android отдаёт его только с этим разрешением -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Умная камера: распознавание предметов на видео (ML Kit на телефоне) и вопросы про кадр -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Только чтобы точно знать, включён ли мобильный интернет (переключатели голосом) -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -104,6 +107,7 @@
             android:taskAffinity="com.example.assistant.scheduled"
             android:label="Запланированное" />
         <activity android:name=".LearningActivity" android:exported="false" android:label="Обучение" />
+        <activity android:name=".CameraActivity" android:exported="false" android:label="Умная камера" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".FlowEditorActivity" android:exported="false" android:label="Схема алгоритма" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ScenarioEditorActivity" android:exported="false" android:label="Редактор сценария" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".AppsActivity" android:exported="false" android:label="Приложения" />

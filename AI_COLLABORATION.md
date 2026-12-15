@@ -499,3 +499,11 @@ This file is the persistent handoff point for every work session on this reposit
 - Встроено: `WakeWordService.start` (гейт), `MusicTagger.autoStart` (тяжёлое), `ContextMonitor` (скан по режиму, POWER/BATTERY_LOW/OKAY → apply/onCharging), `AssistantService.onCreate`/`BootReceiver` → `schedule`. `NightTrainer.autoRun`: только в окне и по режиму, сторож останавливает в конце окна или при падении заряда, `proc_last` (раз за окно); без «каждую ночь» — тихий `run(ui=false)`.
 - Фичи power_eco/normal/max/status, process_now; Настройки → «Энергопотребление».
 Тесты: `PowerModeTest`. На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: умная камера (1.64)
+Владелец: «подключить его к камере в реальном времени через отдельно созданную камеру с распознаванием предметов и окружения».
+- Зависимости (проверены на dl.google.com): CameraX 1.3.4 (core, camera2, lifecycle, view), ML Kit object-detection 17.0.2, image-labeling 17.0.9 (bundled-модели). Текст ML Kit не берём: нет кириллицы — читаем через Groq vision.
+- `CameraActivity`: PreviewView + ImageAnalysis (KEEP_ONLY_LATEST, 640×480, интервал по `PowerMode`), детектор STREAM_MODE с классификацией (рамки) + метки сцены каждый 3-й кадр; `Overlay` рисует рамки; «Что это?/Прочитать/Спросить» → `GroqClient.vision` с подсказкой меток, ответ — голосом и в чат; озвучка новых предметов. Фичи camera_live/camera_describe/camera_read (не «что ты видишь» без «камеры» — это вопрос про экран), плитка меню, CAMERA в манифесте.
+- `VisionLabels`: перевод ~250 меток, `toAnnounce` (уверенность ≥0,72, не чаще 30 с), `mapBox` (FILL_CENTER, зеркало для фронтальной).
+- Исправлено 1.63: `\w` в Java-регулярках не ловит кириллицу → `[а-яё]`.
+Тесты: `CameraVisionTest`. На телефоне НЕ проверялось.

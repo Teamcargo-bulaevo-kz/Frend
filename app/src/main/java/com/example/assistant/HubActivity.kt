@@ -66,6 +66,7 @@ class HubActivity : KitActivity() {
         ))
         group("Настройки", listOf(
             Tile("⚙️", "Настройки") { open(SettingsActivity::class.java) },
+            Tile("📷", "Умная камера") { startActivity(CameraActivity.intent(this)) },
             Tile("🧠", "Опыт и привычки") { startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3)) },
             Tile("📚", "Мои навыки") { run("мои навыки") },
             Tile("🧾", "Что ты выучил") { run("чему ты научился") }

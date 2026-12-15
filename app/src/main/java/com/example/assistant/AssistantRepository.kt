@@ -446,6 +446,15 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 "Включил режим «${PowerMode.title(PowerMode.chosen(context))}»: ${PowerMode.describe(PowerMode.chosen(context))}."
             }
             "power_status" -> PowerMode.status(context)
+            "camera_live", "camera_describe", "camera_read" -> withContext(Dispatchers.Main) {
+                context.startActivity(CameraActivity.intent(context, when (key) { "camera_describe" -> "describe"; "camera_read" -> "read"; else -> null })
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                when (key) {
+                    "camera_describe" -> "Открываю камеру — наведи на то, что хочешь показать, сейчас скажу, что вижу."
+                    "camera_read" -> "Открываю камеру — наведи на текст, прочитаю."
+                    else -> "Открываю умную камеру: предметы подписываются прямо на видео. «🗣» — озвучивать, «🔍» — что это, «📖» — прочитать текст."
+                }
+            }
             "process_now" -> withContext(Dispatchers.IO) {
                 val lines = Experience.sleep(context) + PhoneCapabilities.scan(context)
                 "Обработал опыт и память:\n" + lines.joinToString("\n") { "• $it" } + "\nПолная обработка с разбором ошибок — в разрешённое время (" +
