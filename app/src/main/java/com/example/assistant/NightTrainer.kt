@@ -90,12 +90,22 @@ object NightTrainer {
         val lines = ArrayList<String>()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         try {
+            // 0. Сон: консолидация опыта (без интернета) и самоинтеграция — что умеют приложения телефона
+            status("Сон: перебираю опыт дня", ui)
+            lines += try { Experience.sleep(context) } catch (e: Exception) { listOf("Опыт: не вышло (${e.message})") }
+            lines += try { PhoneCapabilities.scan(context) } catch (e: Exception) { "Возможности: не вышло (${e.message})" }
+
             // 1. Разбор ошибок
             status("1/5 Разбираю ошибки за день", ui)
             val since = prefs.getLong("night_last", 0L)
             val lessons = Lessons.since(context, since).filter { it.kind != "agent_ok" }
             if (lessons.isEmpty()) lines += "Ошибок за день не было — разбирать нечего."
             else lines += reflect(context, lessons)
+            // 1а. Приоритетное воспроизведение: самые «удивительные» эпизоды (удачи и неудачи) → выводы с голосами
+            if (!ScreenAgent.stopped()) {
+                status("1/5 Сравниваю удачи и неудачи", ui)
+                lines += try { Insights.review(context, Experience.prioritized(Experience.episodes(context), since, 30)) } catch (_: Exception) { emptyList() }
+            }
 
             // 1б. Задачи на обучение — учебные попытки и разбор
             if (ui && !ScreenAgent.stopped() && LearningGoals.pending(context).isNotEmpty()) {

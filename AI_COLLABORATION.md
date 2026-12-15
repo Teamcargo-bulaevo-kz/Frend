@@ -460,3 +460,11 @@ This file is the persistent handoff point for every work session on this reposit
 - `FlowEditorActivity` (kind scenario|skill|assoc): палитра, формы по действию, отмена, ИИ-правка (Groq → steps+explain), словами/JSON/история, сохранение (сценарий — `EDITOR_REASON`), проверка. `KitActivity.scrollable`.
 - Точки входа: Меню, Промпт и навыки (сценарии/навыки), Обучение (ассоциации, мысли, задачи), команда `open_flows`. `runSkill`: шаги через `handleInner` (глубина ≤2).
 Тесты: `FlowEditorTest`. На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: самообучение на опыте (1.59)
+Владелец: «нужно самообучение, самоинтеграция на моём телефоне с сохранением опыта, на основе актуальных методов ИИ и нейробиологии».
+- `Experience`: эпизоды (опыт.jsonl, до 4000), ценности связок `key(prompt, route, detail)` (ценности.json) с обновлением по ошибке предсказания (`learn`, α = max(0,15; 1/(n+1))), `feedback` (похвала +1 / «не то» −1 правит последний эпизод), `avoid` (q ≤ −0,5 при n ≥ 2 — понималка пропускает), `recallText` (близость Левенштейна ≥ 0,5 + свежесть + важность) — системное сообщение модели, `habits`, `predictNext` + `nextFeedback`, `prioritized`, `downscale`, `curve`, `sleep` (разучивание пользовательских примеров понималки и авто-ассоциаций, ослабление, привычки, задачи из повторных неудач агента).
+- `Insights`: ExpeL-операции add/upvote/downvote/edit над самовыведенными правилами (голоса в выводы.json, тексты — PromptStore self rules), ночной `review` по приоритетным эпизодам.
+- `PhoneCapabilities`: скан интентов (возможности.json), `hintFor` для модели, `playIn` — MEDIA_PLAY_FROM_SEARCH с пакетом (стоит после сценариев и ассоциаций, не перехватывает их).
+- `AssistantRepository`: запись эпизода после каждой просьбы, похвала/«не то», предложение следующего (`pendingSuggest`), избегание в `understood`, опыт и возможности в `askModel`, фичи open_experience/habits_list/sleep_now. `NightTrainer`: шаг «Сон» + `Insights.review`. UI: вкладка «Опыт», плитка меню, настройки.
+Тесты: `ExperienceTest`. На телефоне НЕ проверялось.

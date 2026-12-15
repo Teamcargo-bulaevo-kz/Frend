@@ -27,18 +27,18 @@ class LearningActivity : KitActivity() {
     private val fmt = SimpleDateFormat("d MMM HH:mm", Locale("ru"))
 
     override fun build() {
-        if (tab < 0) tab = intent.getIntExtra("tab", 0).coerceIn(0, 2)
+        if (tab < 0) tab = intent.getIntExtra("tab", 0).coerceIn(0, 3)
         headerActions.removeAllViews()
-        headerButton("+", "Добавить") { if (tab == 0) addGoal() else if (tab == 1) editAssoc(null) else toast("Мысли появляются сами, когда ассистент работает") }
+        headerButton("+", "Добавить") { if (tab == 0) addGoal() else if (tab == 1) editAssoc(null) else if (tab == 3) toast("Опыт копится сам: пользуйся, говори «спасибо» или «не то»") else toast("Мысли появляются сами, когда ассистент работает") }
         val tabs = MaterialButtonToggleGroup(this).apply { isSingleSelection = true; isSelectionRequired = true }
-        listOf("Задачи", "Ассоциации", "Мысли").forEachIndexed { i, t ->
+        listOf("Задачи", "Ассоциации", "Мысли", "Опыт").forEachIndexed { i, t ->
             tabs.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { id = 4000 + i; text = t; isAllCaps = false },
                 LinearLayout.LayoutParams(0, -2, 1f))
         }
         tabs.check(4000 + tab)
         tabs.addOnButtonCheckedListener { _, id, checked -> if (checked && id - 4000 != tab) { tab = id - 4000; rebuild() } }
         content.addView(tabs, LinearLayout.LayoutParams(-1, -2))
-        when (tab) { 0 -> goals(); 1 -> associations(); else -> thoughts() }
+        when (tab) { 0 -> goals(); 1 -> associations(); 2 -> thoughts(); else -> experience() }
     }
 
     private fun chat(command: String) {
@@ -161,6 +161,79 @@ class LearningActivity : KitActivity() {
     }
 
     // ---------------------------------------------------------------- мысли
+
+    /** Опыт: кривая обучения, привычки, оценки связок, выводы с голосами, возможности телефона. */
+    private fun experience() {
+        section("Как я учусь", "Каждая просьба — эпизод в памяти. «Спасибо»/«молодец» — награда, «не то» — наказание: дважды наказанное " +
+            "больше не повторяю. Похожий опыт подсказываю себе перед ответом. Ночью — «сон»: перебираю удивительные эпизоды, вывожу правила, " +
+            "разучиваю ошибки, забываю ненужное, нахожу привычки и то, что умеют приложения.")
+        ui.launch {
+            val now = System.currentTimeMillis()
+            val data = withContext(Dispatchers.IO) {
+                val eps = Experience.episodes(applicationContext)
+                listOf(eps, Experience.curve(eps, now, 14), Experience.habits(eps, now), Experience.ranked(applicationContext),
+                    Insights.current(applicationContext), PhoneCapabilities.saved(applicationContext))
+            }
+            @Suppress("UNCHECKED_CAST") val eps = data[0] as List<Experience.Episode>
+            @Suppress("UNCHECKED_CAST") val curve = data[1] as List<Experience.Day>
+            @Suppress("UNCHECKED_CAST") val habits = data[2] as List<Experience.Habit>
+            @Suppress("UNCHECKED_CAST") val ranked = data[3] as List<Pair<String, Experience.Value>>
+            @Suppress("UNCHECKED_CAST") val rules = data[4] as List<Pair<String, Int>>
+            @Suppress("UNCHECKED_CAST") val caps = data[5] as List<PhoneCapabilities.Cap>
+
+            val c = card()
+            val week = Experience.rate(curve.takeLast(7)); val prev = Experience.rate(curve.take(7))
+            c.addView(label("Эпизодов в памяти: ${eps.size}" + (week?.let { " · удачно за неделю ${(it * 100).toInt()}%" } ?: "") +
+                (prev?.let { " (неделей раньше ${(it * 100).toInt()}%)" } ?: ""), 14.5f, bold = true))
+            curve.filter { it.total > 0 }.takeLast(10).forEach { d ->
+                val r = d.ok.toDouble() / d.total
+                c.addView(label("${d.label.padEnd(6)} " + "▇".repeat((r * 10).toInt().coerceAtLeast(1)) + " ${(r * 100).toInt()}% (${d.total})", 12.5f, dim = true).apply { typeface = android.graphics.Typeface.MONOSPACE })
+            }
+            button("🌙 Перебрать опыт сейчас (сон без экрана)") {
+                ui.launch {
+                    val lines = withContext(Dispatchers.IO) { Experience.sleep(applicationContext) + PhoneCapabilities.scan(applicationContext) }
+                    AlertDialog.Builder(this@LearningActivity).setTitle("Разобрал опыт").setMessage(lines.joinToString("\n") { "• $it" })
+                        .setPositiveButton("OK") { _, _ -> rebuild() }.show()
+                }
+            }
+
+            section("Привычки", "Одна и та же просьба примерно в одно время 4+ дня. Нажми — буду делать сам каждый день (можно отменить в «Запланировано»).")
+            if (habits.isEmpty()) content.addView(label("Пока не вижу — нужно несколько дней.", 13.5f, dim = true))
+            habits.take(10).forEach { h ->
+                row("⏰", "«${h.prompt}»", "около ${Experience.hhmm(h.minuteOfDay)}" + (if (h.weekdaysOnly) " по будням" else "") + " · ${h.days} дн. · уверенность ${(h.confidence * 100).toInt()}%") {
+                    confirm("Каждый день в ${Experience.hhmm(h.minuteOfDay)} делать «${h.prompt}»?", "Делать") {
+                        val cal = java.util.Calendar.getInstance().apply {
+                            set(java.util.Calendar.HOUR_OF_DAY, h.minuteOfDay / 60); set(java.util.Calendar.MINUTE, h.minuteOfDay % 60); set(java.util.Calendar.SECOND, 0)
+                            if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_YEAR, 1)
+                        }
+                        toast(ScheduledCommands.add(this@LearningActivity, h.prompt, cal.timeInMillis, true))
+                    }
+                }
+            }
+
+            section("Выводы из опыта", "Правила, которые я вывел сам. Цифра — голоса: подтвердилось — растёт, мешало — падает, до нуля — забываю. Нажми — «за»/«против», удержи — удалить.")
+            if (rules.isEmpty()) content.addView(label("Пока нет — появятся после ночного обучения.", 13.5f, dim = true))
+            rules.forEach { (t, v) ->
+                row("▲$v", t, null, onLong = { confirm("Удалить вывод?") { Insights.save(this@LearningActivity, rules.filter { it.first != t }); rebuild() } }) {
+                    AlertDialog.Builder(this@LearningActivity).setMessage(t)
+                        .setPositiveButton("👍 За") { _, _ -> Insights.vote(this@LearningActivity, t, 1); rebuild() }
+                        .setNegativeButton("👎 Против") { _, _ -> Insights.vote(this@LearningActivity, t, -1); rebuild() }
+                        .setNeutralButton("Закрыть", null).show()
+                }
+            }
+
+            val good = ranked.filter { it.second.q >= 0.6 && it.second.n >= 2 }.sortedByDescending { it.second.q * it.second.n }.take(8)
+            val bad = ranked.filter { Experience.punished(it.second) }.sortedBy { it.second.q }.take(15)
+            section("Оценки", "Как я понимаю твои слова и насколько это работает. Удержи — забыть оценку.")
+            if (good.isEmpty() && bad.isEmpty()) content.addView(label("Оценок пока мало.", 13.5f, dim = true))
+            bad.forEach { (k, v) -> row("🚫", Experience.describeKey(k), "не повторяю: оценка ${"%.1f".format(v.q)} после ${v.n} раз", onLong = { Experience.forget(this@LearningActivity, k); rebuild() }) { toast("Удержи, чтобы снова разрешить") } }
+            good.forEach { (k, v) -> row("✅", Experience.describeKey(k), "работает: оценка ${"%.1f".format(v.q)} · ${v.n} раз", onLong = { Experience.forget(this@LearningActivity, k); rebuild() }) { } }
+
+            section("Что умеет телефон", "Нашёл сам: какие приложения что умеют. «Включи … в Spotify» работает напрямую.")
+            if (caps.isEmpty()) content.addView(label("Ещё не сканировал — нажми «Перебрать опыт сейчас».", 13.5f, dim = true))
+            caps.filter { it.apps.isNotEmpty() }.forEach { cap -> row("🧩", cap.title, cap.apps.take(8).joinToString(", ") { it.label }) { } }
+        }
+    }
 
     private fun thoughts() {
         section("Ход мыслей", "Как ассистент думал и что делал: по каждому кругу — мысль, шаги, ошибки, итог. Удачное можно сохранить сценарием и поправить в редакторе.")

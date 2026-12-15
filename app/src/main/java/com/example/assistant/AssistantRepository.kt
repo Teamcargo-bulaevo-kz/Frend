@@ -32,6 +32,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         /** Ассоциация, которую ассистент запомнил сам на прошлой реплике: «не то» сразу после — убираем. */
         @Volatile var lastAutoAssoc: String? = null
 
+        /** «Обычно после этого ты просишь …» — ждёт «да»/«нет». */
+        class Suggest(val from: String, val to: String, val at: Long)
+        @Volatile var pendingSuggest: Suggest? = null
+
         /** Ждёт ли ассистент ответа «да/нет» (для голосового режима: слушать без слова активации). */
         fun hasPendingConfirmation(): Boolean =
             pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
@@ -114,6 +118,20 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 if (Confirm.isNo(prompt)) return "Хорошо, отменил."
             }
         }
+        // Предложение следующего действия по привычке: «да» — делаем и усиливаем связь, «нет» — ослабляем
+        pendingSuggest?.let { sg ->
+            pendingSuggest = null
+            if (System.currentTimeMillis() - sg.at < 3 * 60_000L) {
+                if (Confirm.isYes(prompt)) { Experience.nextFeedback(context, sg.from, sg.to, true); return handle(sg.to, fromVoice) }
+                if (Confirm.isNo(prompt)) { Experience.nextFeedback(context, sg.from, sg.to, false); return "Хорошо. Буду предлагать это реже." }
+            }
+        }
+        // «Спасибо», «молодец» — награда прошлому действию: так — правильно
+        if (Experience.isPraise(prompt)) {
+            Experience.feedback(context, 1.0)?.let { e ->
+                return "Рад помочь! Запомнил: «${e.prompt.take(50)}» — сделал правильно."
+            }
+        }
         // «Ещё раз» — повторить прошлую просьбу (раньше путалось с «повтори песню» → «ничего не играет»)
         if (Lessons.isRetry(prompt)) {
             val history = ChatHistory.load(context)
@@ -126,6 +144,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         }
         // «Не то», «неправильно» — урок на ночь, сразу просим сказать иначе
         if (Lessons.isNegative(prompt)) {
+            // Наказание прошлой связки: дважды «не то» — понималка её больше не выполняет
+            Experience.feedback(context, -1.0)
             // Сам запомнил связку, а она сработала не так — убираем её сразу
             val auto = lastAutoAssoc ?: Decisions.last?.takeIf { it.route == "assoc" && it.detail.endsWith("(сам)") }?.tools?.firstOrNull()
             lastAutoAssoc = null
@@ -146,10 +166,21 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         var raw = handleInner(prompt, fromVoice)
         val failed = Lessons.looksFailed(raw)
         if (failed) Lessons.add(context, "fail", prompt, raw)
+        var suggestion = ""
         if (!(route == "feature" && routeDetail == "explain_last")) {
             val assocId = if (route == "assoc") lastAssocId else null
+            val prevPrompt = Decisions.last?.takeIf { System.currentTimeMillis() - it.at < 10 * 60_000L }?.prompt.orEmpty()
             Decisions.last = Decisions.Decision(prompt, route.ifBlank { "model" }, routeDetail, listOfNotNull(assocId) + toolsUsed, raw, System.currentTimeMillis())
             lastAutoAssoc = learnFromRephrase(prompt, failed)
+            // Эпизод в память опыта: как понял, что сделал, чем кончилось (награда и ошибка предсказания)
+            try {
+                Experience.record(context, prompt, if (route == "feature") "feature" else route.ifBlank { "model" }, routeDetail, toolsUsed, !failed, raw, prevPrompt)
+                if (!failed && asks.isEmpty() && pendingGuess == null && route in Decisions.concreteRoutes + "capability")
+                    Experience.suggestNext(context, prompt)?.let { n ->
+                        pendingSuggest = Suggest(prompt, n.prompt, System.currentTimeMillis())
+                        suggestion = "\nОбычно после этого ты просишь «${n.prompt}». Сделать? (да/нет)"
+                    }
+            } catch (_: Exception) {}
         }
         // Чат мессенджера открыт с готовым текстом и автоотправка включена — нажимаем «Отправить» сами
         if (AutoSend.takeRequest()) {
@@ -157,7 +188,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             else "$raw\nСам нажать «Отправить» не получилось — нажми сам (нужна служба специальных возможностей Assistant)."
         }
         // Список с цифрами без картинки — дорисовываем столбцы (процессы, приложения, файлы…)
-        val answer = raw + AutoVisual.forText(raw)
+        val answer = raw + AutoVisual.forText(raw) + suggestion
         if (asks.isNotEmpty()) {
             pendingState = Pending(asks.toList(), System.currentTimeMillis())
             return answer + "\nСкажи «да» или «нет»."
@@ -252,6 +283,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // Управление экраном: сценарии, «на экране …», режим агента
         ScreenAgent.manage(context, prompt)?.let { because("scenario"); return it }
         ScreenAgent.explicitGoal(prompt)?.let { because("agent", "«$it»"); return ScreenAgent.run(context, it) }
+        // Самоинтеграция: «включи … в Spotify» — через возможность самого приложения, без нажатий
+        try { PhoneCapabilities.playIn(context, prompt) } catch (_: Exception) { null }?.let { because("capability", it); return it }
         val local = LocalCommands.parse(prompt)
         if (ScreenAgent.shouldHandle(context, prompt, local != null)) {
             because("agent", if (ScreenAgent.mode(context)) "включён режим «Управление экраном»" else "похоже на действие в приложении")
@@ -330,6 +363,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         val match = withContext(Dispatchers.Default) { OfflineBrain.understand(context, prompt, relaxed) } ?: return null
         // На вопрос понималка не переключает ничего: «что с интернетом» ≠ «включи интернет»
         if (QuestionGuard.isQuestion(prompt) && QuestionGuard.changingCanonical(match.canonical)) return null
+        // Опыт: за эту связку дважды сказали «не то» — не повторяем ошибку, пусть решит модель
+        if (Experience.avoid(context, prompt, "understood", match.canonical)) {
+            ListenLog.add(context, "опыт", "«$prompt» → «${match.canonical}» — наказано, пропускаю")
+            return null
+        }
         ListenLog.add(context, "понималка", "«$prompt» → «${match.canonical}» (${"%.2f".format(match.score)})")
         because("understood", "${match.canonical}|${match.score}")
         return resolveCanonical(match.canonical, prompt)
@@ -379,6 +417,17 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return if (PhoneActions.launch(context, i)) "Открываю: $title" else "Не получилось открыть «$title»"
         }
         return when (key) {
+            "open_experience" -> open(LearningActivity::class.java, "опыт") { it.putExtra("tab", 3) }
+            "habits_list" -> {
+                val h = withContext(Dispatchers.IO) { Experience.habits(Experience.episodes(context), System.currentTimeMillis()) }
+                if (h.isEmpty()) "Привычек пока не вижу: нужно хотя бы 4 дня одинаковых просьб примерно в одно время."
+                else "Твои привычки:\n" + h.take(8).joinToString("\n") { "• «${it.prompt}» около ${Experience.hhmm(it.minuteOfDay)}" + (if (it.weekdaysOnly) " по будням" else "") + " (${it.days} дн.)" } +
+                    "\nСделать какую-то сам каждый день — «Обучение → Опыт»."
+            }
+            "sleep_now" -> withContext(Dispatchers.IO) {
+                val lines = Experience.sleep(context) + PhoneCapabilities.scan(context)
+                "Разобрал опыт:\n" + lines.joinToString("\n") { "• $it" }
+            }
             "explain_last" -> { because("feature", "explain_last"); Decisions.explain(Decisions.last) }
             "night_start" -> NightTrainer.start(context)
             "goals_list" -> LearningGoals.listText(context)
@@ -591,6 +640,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             if (AssistantPrompt.wantsBoard(prompt) && PromptStore.builtInEnabled(context, PromptStore.BOARD)) put(JSONObject().put("role", "system").put("content", AssistantPrompt.BOARD_NOTE))
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }
+            // Опыт: похожие прошлые просьбы и чем кончилось; что умеет упомянутое приложение
+            listOfNotNull(try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null })
+                .joinToString("\n").ifBlank { null }?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Что известно о приложениях из просьбы и команды своих приложений (Frend Connect)
             try { AppCatalog.hintFor(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) } } catch (_: Exception) {}
             try { FrendConnect.hint(context)?.let { put(JSONObject().put("role", "system").put("content", it)) } } catch (_: Exception) {}

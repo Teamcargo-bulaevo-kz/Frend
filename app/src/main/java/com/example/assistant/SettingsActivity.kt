@@ -203,6 +203,13 @@ class SettingsActivity : AppCompatActivity() {
         }
         addSwitch("Учиться на переформулировках", "Не понял, а ты сказал иначе и получилось — сам запомнит связку (видно в «Обучение → Ассоциации», «не то» сразу её убирает)",
             prefs.getBoolean("learn_rephrase", true)) { prefs.edit().putBoolean("learn_rephrase", it).apply() }
+        addSwitch("Учиться на опыте", "Помнит каждую просьбу и чем кончилось; «спасибо» — награда, «не то» — дважды наказанное не повторяет; похожий опыт подсказывает себе. Всё хранится только на телефоне (Assistant/База/опыт.jsonl)",
+            prefs.getBoolean("experience_on", true)) { prefs.edit().putBoolean("experience_on", it).apply() }
+        addSwitch("Предлагать следующее по привычке", "«Обычно после этого ты просишь … Сделать?» — «да» усиливает привычку, «нет» ослабляет",
+            prefs.getBoolean("experience_suggest", true)) { prefs.edit().putBoolean("experience_suggest", it).apply() }
+        addAction("🧠 Опыт: привычки, оценки, выводы", "Кривая обучения и что умеют приложения телефона") {
+            startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3))
+        }
         addAction("Правила, которые он вывел сам", "Посмотреть и удалить лишнее") {
             val rules = PromptStore.selfRules(this)
             if (rules.isEmpty()) Toast.makeText(this, "Пока правил нет — появятся после ночного обучения", Toast.LENGTH_LONG).show()
