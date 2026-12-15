@@ -938,7 +938,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     "Добавил «${target.name}» во Входящие. $hint"
                 } catch (e: Exception) {
-                    "Не получилось добавить файл: ${e.message}"
+                    FriendlyError.local(e, "добавить файл")
                 }
             }
             addAndFollow(ChatHistory.append(applicationContext, "assistant", message).last(), force = true)

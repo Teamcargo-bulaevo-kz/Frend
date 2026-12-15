@@ -215,7 +215,7 @@ class CameraActivity : AppCompatActivity() {
                 val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 camera = provider.bindToLifecycle(this, selector, p, analysis)
             } catch (e: Exception) {
-                scene.text = "Камера не запустилась: ${e.message}"
+                scene.text = FriendlyError.local(e, "запустить камеру")
             }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -393,7 +393,7 @@ class CameraActivity : AppCompatActivity() {
                 try { f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) } } catch (_: Exception) {}
                 u to f
             }
-            val msg = if (uri != null) "Снимок сохранён в Галерею (${GalleryFiles.FOLDER})." else "В Галерею не сохранилось: ${GalleryFiles.lastError}. Снимок можно дорисовать."
+            val msg = if (uri != null) "Снимок сохранён в Галерею (${GalleryFiles.FOLDER})." else "${GalleryFiles.lastError} Снимок можно дорисовать."
             val b = AlertDialog.Builder(this@CameraActivity).setTitle("📸 Снимок").setMessage(msg)
                 .setPositiveButton("🎨 Дорисовать") { _, _ -> startActivity(DrawActivity.photoIntent(this@CameraActivity, local.absolutePath)) }
                 .setNegativeButton("Готово", null)

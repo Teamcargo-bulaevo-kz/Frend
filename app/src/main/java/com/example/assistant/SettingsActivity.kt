@@ -263,12 +263,13 @@ class SettingsActivity : AppCompatActivity() {
             locationPermission.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
         }
         addAction("💾 Сохранить всё выученное в файл", "Опыт, ассоциации, навыки, сценарии, знания о приложениях, настройки (без ключей) и заметки — в Assistant/Резерв") {
-            Toast.makeText(this, "Сохраняю…", Toast.LENGTH_SHORT).show()
+            val busy = busyDialog("Резервная копия", "Собираю выученное в файл…")
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
                 val msg = try {
                     val (f, what) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Backup.export(applicationContext) }
                     "Сохранил: ${f.absolutePath}\n$what.\nПеренеси файл на другой телефон или храни как копию."
-                } catch (e: Exception) { "Не получилось: ${e.message}" }
+                } catch (e: Exception) { FriendlyError.local(e, "сохранить копию") }
+                try { busy.dismiss() } catch (_: Exception) {}
                 androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity).setTitle("Резервная копия").setMessage(msg).setPositiveButton("OK", null).show()
             }
         }
@@ -379,10 +380,13 @@ class SettingsActivity : AppCompatActivity() {
         addChoice("Режим", arrayOf("Авто: онлайн, а без сети — офлайн", "Только онлайн (Groq)", "Только офлайн"), OfflineBrain.mode(this),
             arrayOf("auto", "online", "offline")) { OfflineBrain.setMode(this, it) }
         addAction("Обучить понималку сейчас", "Groq придумает разговорные варианты команд — потом они понимаются без интернета. Само — раз в 5 дней") {
-            Toast.makeText(this, "Обучаю… это займёт до минуты", Toast.LENGTH_SHORT).show()
+            val busy = busyDialog("Обучаю понималку", "Это займёт до минуты. Можно свернуть: результат покажу здесь.")
             Thread {
-                val r = try { kotlinx.coroutines.runBlocking { OfflineBrain.train(this@SettingsActivity, GroqClient(BuildConfig.GROQ_API_KEY, applicationContext)) } } catch (e: Exception) { "Ошибка: ${e.message}" }
-                runOnUiThread { androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Понималка").setMessage(r).setPositiveButton("Ок", null).show() }
+                val r = try { kotlinx.coroutines.runBlocking { OfflineBrain.train(this@SettingsActivity, GroqClient(BuildConfig.GROQ_API_KEY, applicationContext)) } } catch (e: Exception) { FriendlyError.text(e) }
+                runOnUiThread {
+                    try { busy.dismiss() } catch (_: Exception) {}
+                    if (!isFinishing) androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Понималка").setMessage(r).setPositiveButton("Ок", null).show()
+                }
             }.start()
         }
         addAction("Навыки", "Сценарии на одну фразу: «я дома», «доброе утро», «спокойной ночи»… Включить и выключить") {
@@ -616,6 +620,19 @@ class SettingsActivity : AppCompatActivity() {
      * Раздел настроек: в списке видна строка с названием и коротким описанием, по нажатию раскрываются
      * подробности и все параметры раздела. Какие разделы открыты, запоминается.
      */
+    /** Окно «идёт работа» с крутилкой; «Свернуть» прячет его, работа продолжается. */
+    private fun busyDialog(title: String, text: String): androidx.appcompat.app.AlertDialog {
+        val d = resources.displayMetrics.density
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((24 * d).toInt(), (16 * d).toInt(), (24 * d).toInt(), (8 * d).toInt())
+            addView(android.widget.ProgressBar(this@SettingsActivity))
+            addView(TextView(this@SettingsActivity).apply { this.text = text; textSize = 15f; setPadding((16 * d).toInt(), 0, 0, 0) })
+        }
+        return androidx.appcompat.app.AlertDialog.Builder(this).setTitle(title).setView(box).setCancelable(false)
+            .setNegativeButton("Свернуть", null).show()
+    }
+
     private fun section(title: String, subtitle: String) {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(2), 0, dp(6)) }
         val open = title in openSections

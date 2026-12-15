@@ -1245,7 +1245,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             else -> "Неизвестная функция: $name"
         }
     } catch (e: Exception) {
-        "Не получилось выполнить «$name»: ${e.message}"
+        FriendlyError.local(e, "выполнить «$name»")
         }
     }
 }

@@ -21,4 +21,24 @@ object FriendlyError {
             else -> "Не получилось: ${message.take(120).ifBlank { "неизвестная ошибка" }}"
         }
     }
+
+    /**
+     * Ошибки самого телефона (файлы, разрешения, память) — человеческими словами.
+     * [what] — что делали: «сохранить», «открыть файл»; попадает в начало фразы.
+     */
+    fun local(e: Throwable, what: String = ""): String {
+        val m = (e.message ?: "").lowercase()
+        val head = if (what.isBlank()) "Не получилось" else "Не получилось $what"
+        val why = when {
+            "enospc" in m || "no space" in m -> "в памяти телефона не хватает места. Освободи немного и повтори"
+            e is SecurityException || "permission" in m || "eacces" in m || "denied" in m -> "нет разрешения. Выдай доступ в настройках (или через Shizuku) и повтори"
+            e is java.io.FileNotFoundException || "enoent" in m -> "файл не найден: возможно, его переместили или удалили"
+            e.javaClass.simpleName == "ActivityNotFoundException" -> "на телефоне нет приложения, которое это умеет"
+            e is OutOfMemoryError -> "слишком большой файл для памяти телефона"
+            e is java.net.UnknownHostException || e is java.net.ConnectException -> "нет интернета"
+            e is java.net.SocketTimeoutException || "timeout" in m -> "долго нет ответа, попробуй ещё раз"
+            else -> e.message?.take(100)?.takeIf { it.isNotBlank() }?.let { "($it)" } ?: "неизвестная ошибка"
+        }
+        return if (why.startsWith("(")) "$head $why" else "$head: $why."
+    }
 }

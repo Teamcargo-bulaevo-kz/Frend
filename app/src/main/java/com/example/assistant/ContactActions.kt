@@ -117,7 +117,7 @@ object ContactActions {
                             val sms = if (android.os.Build.VERSION.SDK_INT >= 31) context.getSystemService(android.telephony.SmsManager::class.java) else android.telephony.SmsManager.getDefault()
                             sms.sendMultipartTextMessage(number, null, sms.divideMessage(text), null, null)
                             "Отправил SMS ${p.contact.name}: «$text» ✓"
-                        } catch (e: Exception) { "Не получилось отправить SMS: ${e.message}" }
+                        } catch (e: Exception) { FriendlyError.local(e, "отправить SMS") }
                     }
                     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).apply {
                         if (!text.isNullOrBlank()) putExtra("sms_body", text)

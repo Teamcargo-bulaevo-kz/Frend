@@ -464,7 +464,7 @@ class MusicActivity : AppCompatActivity() {
     /** Делит песни на части для другого ИИ и предлагает отправить файлы. */
     private fun sendToOtherAi() {
         lifecycleScope.launch {
-            val msg = withContext(Dispatchers.IO) { try { MusicAiPack.build(this@MusicActivity) } catch (e: Exception) { "Ошибка: ${e.message}" } }
+            val msg = withContext(Dispatchers.IO) { try { MusicAiPack.build(this@MusicActivity) } catch (e: Exception) { FriendlyError.local(e) } }
             val files = MusicAiPack.partFiles()
             val dialog = AlertDialog.Builder(this@MusicActivity).setMessage(msg)
             if (files.isEmpty()) dialog.setPositiveButton("Ок", null)
@@ -503,7 +503,7 @@ class MusicActivity : AppCompatActivity() {
     /** Выполняет блокирующее действие в фоне и показывает его результат. */
     private fun runInBackground(action: () -> String) {
         lifecycleScope.launch {
-            val msg = withContext(Dispatchers.IO) { try { action() } catch (e: Exception) { "Ошибка: ${e.message}" } }
+            val msg = withContext(Dispatchers.IO) { try { action() } catch (e: Exception) { FriendlyError.local(e) } }
             AlertDialog.Builder(this@MusicActivity).setMessage(msg).setPositiveButton("Ок", null).show()
             rebuild()
         }
@@ -722,7 +722,7 @@ class MusicActivity : AppCompatActivity() {
 
     private fun startWave(spec: WaveSpec) {
         lifecycleScope.launch {
-            val text = withContext(Dispatchers.IO) { try { MusicWave.start(this@MusicActivity, spec) } catch (e: Exception) { "Не получилось: ${e.message}" } }
+            val text = withContext(Dispatchers.IO) { try { MusicWave.start(this@MusicActivity, spec) } catch (e: Exception) { FriendlyError.local(e) } }
             Toast.makeText(this@MusicActivity, text, Toast.LENGTH_SHORT).show()
             if (MusicWave.lastStarted) handler.postDelayed({ openPlayer() }, 900)
         }

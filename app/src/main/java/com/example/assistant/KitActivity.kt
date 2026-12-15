@@ -162,6 +162,18 @@ abstract class KitActivity : AppCompatActivity() {
         if (multiLine) { minLines = 3; maxLines = 12; gravity = Gravity.TOP or Gravity.START }
     }
 
+    /** Поле поиска: onChange вызывается на каждое изменение текста. */
+    protected fun searchField(hint: String, value: String = "", parent: LinearLayout = content, onChange: (String) -> Unit): EditText {
+        val f = field(hint, value)
+        f.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { onChange(s?.toString().orEmpty()) }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        parent.addView(f, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        return f
+    }
+
     /** Диалог с несколькими полями: onSave получает их значения по порядку. */
     protected fun formDialog(title: String, fields: List<EditText>, positive: String = "Сохранить", extra: Pair<String, () -> Unit>? = null,
                              onSave: (List<String>) -> Unit) {

@@ -207,7 +207,7 @@ object MediaActions {
                 "\nНе нашёл приложение, чтобы открыть «${file.name}»"
             }
         } catch (e: Exception) {
-            "\nНе получилось открыть «${file.name}»: ${e.message}"
+            "\n" + FriendlyError.local(e, "открыть «${file.name}»")
         }
     }
 }

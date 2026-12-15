@@ -20,23 +20,60 @@ class AppsActivity : KitActivity() {
         button("🧠 Изучить самые нужные приложения (до 8)", outlined = false) { runInChat("изучи все приложения") }
         button("🐙 Мои приложения с GitHub") { github() }
         section("Все приложения", "📘 знаю · 🧠 изучено · 🐙 моё с GitHub · 🔌 команды Frend Connect · 🔒 защищено")
+        val search = field("Найти приложение", query)
+        content.addView(search)
+        val filters = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        content.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(filters) })
+        val list = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        content.addView(list)
+        list.addView(label("Загружаю список…", 13f, dim = true))
         ui.launch {
             val apps = withContext(Dispatchers.IO) { AppCatalog.installed(applicationContext) }
-            apps.forEach { a ->
-                val marks = buildString {
-                    if (a.sensitive) append("🔒 ")
-                    if (a.known != null) append("📘 ")
-                    if (a.learned) append("🧠 ")
-                    if (a.github != null) append("🐙 ")
-                    if (a.commands > 0) append("🔌${a.commands} ")
+            fun fill() {
+                list.removeAllViews()
+                val q = query.trim().lowercase()
+                val shown = apps.filter { a ->
+                    (q.isEmpty() || a.label.lowercase().contains(q) || a.pkg.lowercase().contains(q)) && when (filter) {
+                        1 -> a.learned || a.known != null
+                        2 -> a.sensitive
+                        3 -> a.github != null || a.commands > 0
+                        else -> true
+                    }
                 }
-                val sub = when {
-                    a.sensitive -> "Защищено: не управляю, не записываю, не изучаю"
-                    else -> (a.known?.about ?: a.github ?: if (a.learned) "Изучено" else "Пока не изучено").take(110)
-                }
-                row("", "${marks}${a.label}".trim(), sub) { menu(a) }
+                if (shown.isEmpty()) list.addView(label(if (q.isNotEmpty()) "Не нашёл «$query»." else "Здесь пока пусто.", 14f, dim = true).apply { setPadding(dp(8), dp(20), dp(8), 0) })
+                shown.forEach { a -> appRow(a, list) }
             }
+            FILTERS.forEachIndexed { i, t ->
+                filters.addView(com.google.android.material.button.MaterialButton(this@AppsActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = t; isAllCaps = false; textSize = 13f; isCheckable = true; isChecked = i == filter
+                    setOnClickListener { filter = i; for (k in 0 until filters.childCount) (filters.getChildAt(k) as com.google.android.material.button.MaterialButton).isChecked = k == i; fill() }
+                }, android.widget.LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+            }
+            search.addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(s: android.text.Editable?) { query = s?.toString().orEmpty(); fill() }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+            fill()
         }
+    }
+
+    private var query = ""
+    private var filter = 0
+
+    private fun appRow(a: AppCatalog.App, parent: android.widget.LinearLayout) {
+        val marks = buildString {
+            if (a.sensitive) append("🔒 ")
+            if (a.known != null) append("📘 ")
+            if (a.learned) append("🧠 ")
+            if (a.github != null) append("🐙 ")
+            if (a.commands > 0) append("🔌${a.commands} ")
+        }
+        val sub = when {
+            a.sensitive -> "Защищено: не управляю, не записываю, не изучаю"
+            else -> (a.known?.about ?: a.github ?: if (a.learned) "Изучено" else "Пока не изучено").take(110)
+        }
+        row("", "${marks}${a.label}".trim(), sub, parent) { menu(a) }
     }
 
     private fun menu(a: AppCatalog.App) {
@@ -71,4 +108,6 @@ class AppsActivity : KitActivity() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_RUN, command))
         finish()
     }
+
+    companion object { private val FILTERS = listOf("Все", "Знаю", "Защищённые", "Мои") }
 }

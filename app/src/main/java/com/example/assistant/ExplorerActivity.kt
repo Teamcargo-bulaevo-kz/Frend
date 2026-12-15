@@ -188,7 +188,7 @@ class ExplorerActivity : KitActivity() {
         try {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime(f)).putExtra(Intent.EXTRA_STREAM, uri(f))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Поделиться"))
-        } catch (e: Exception) { toast("Не получилось: ${e.message}") }
+        } catch (e: Exception) { toast(FriendlyError.local(e, "поделиться")) }
     }
 
     private fun fileMenu(f: File) {
@@ -234,7 +234,7 @@ class ExplorerActivity : KitActivity() {
                     val s = String(bytes, Charsets.UTF_8)
                     if (s.count { it == '�' || (it < ' ' && it != '\n' && it != '\r' && it != '\t') } > s.length / 10) "Это не текстовый файл (${DeviceReport.bytes(f.length())})."
                     else s + if (f.length() > bytes.size) "\n\n… показано ${DeviceReport.bytes(bytes.size.toLong())} из ${DeviceReport.bytes(f.length())}" else ""
-                } catch (e: Exception) { "Не получилось прочитать: ${e.message}" }
+                } catch (e: Exception) { FriendlyError.local(e, "прочитать") }
             }
             showText(f.name, text)
         }
@@ -265,7 +265,7 @@ class ExplorerActivity : KitActivity() {
                             if (tables.isEmpty()) append("Таблиц нет.")
                         }
                     }
-                } catch (e: Exception) { "Не получилось открыть базу: ${e.message}" }
+                } catch (e: Exception) { FriendlyError.local(e, "открыть базу") }
             }
             showText(f.name, text)
         }

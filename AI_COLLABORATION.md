@@ -539,3 +539,15 @@ This file is the persistent handoff point for every work session on this reposit
 - `DrawModel` (чистый Kotlin): инструменты, `Item`, `Doc` с undo/redo (очистка тоже отменяется), `View` (масштаб 0.3-8 вокруг точки, сдвиг), геометрия (`snap`, `arrowHead`, `box`, `thin`, `midpoints`, `textAt`, `bounds`, `fit`), JSON рисунка (`v`, `bg`, `items`), `hsv`, `lightBackground`.
 - `DrawActivity` переписан: панель инструментов и настроек, диалог цвета, жесты двумя пальцами, текст, ластик через `PorterDuff.CLEAR` в отдельном слое, «Мои рисунки» (`filesDir/drawings/<id>.json` + `.png`), автосохранение `_текущий.json`, `EXTRA_NEW`, ИИ-кнопки, «Аккуратно» через `VisualSpec`/`VisualDialog`.
 Тесты: `DrawModelTest` (прогнаны на JVM-стенде). На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: аудит экранов (1.69)
+Этап 3 ТЗ.
+- `HubActivity`: плитки с ключевыми словами, поиск, «Недавние» (pref `hub_recent`), разделы «Создавать»/«Обучение»; `jobMenu` для запланированного.
+- `ScheduledCommands.cancelById` (раньше меню отменяло по подстроке текста и могло задеть похожие).
+- `CameraActivity`: режим текста (анализ кадров пропускается), жесты (зум, фокус, двойное касание), снимок через `GalleryFiles`, история `CameraLog` (pref `camera_log`).
+- `DrawActivity.photoIntent`/`EXTRA_PHOTO`; `EXTRA_NEW` и фото сначала сохраняют прошлый рисунок через `newDrawing()`.
+- `ExplorerActivity`: поиск, сортировка, счётчик поколений против гонки загрузки. `AppsActivity`: поиск и фильтры. `KitActivity.searchField`.
+- `FriendlyError.local(e, what)` для ошибок телефона; заменены сырые `e.message` в местах, которые видит пользователь.
+- `SettingsActivity.busyDialog` для долгих действий.
+- Исправлена сборка 1.68: `color` внутри `GradientDrawable().apply` указывал на свойство Drawable.
+Тесты: `AuditTest` (JVM-стенд). На телефоне НЕ проверялось.

@@ -488,7 +488,7 @@ class DrawActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 Uri.parse(MediaStore.Images.Media.insertImage(contentResolver, f.absolutePath, name, null) ?: Uri.fromFile(f).toString())
             }
-        } catch (e: Exception) { toast("Не получилось сохранить: ${e.message}"); null }
+        } catch (e: Exception) { toast(FriendlyError.local(e, "сохранить")); null }
     }
 
     private fun share() {

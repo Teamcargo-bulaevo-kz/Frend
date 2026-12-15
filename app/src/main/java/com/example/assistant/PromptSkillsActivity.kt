@@ -216,16 +216,27 @@ class PromptSkillsActivity : KitActivity() {
             val list = withContext(Dispatchers.IO) { dao.top(400) }
             if (list.isEmpty()) { empty("Пока ничего не выучено. Пользуйся командами — ассистент будет запоминать."); return@launch }
             content.addView(label("Всего: ${list.size}", 12.5f, dim = true).apply { setPadding(dp(2), dp(4), 0, dp(4)) })
-            list.forEach { p ->
-                val what = when {
-                    p.functionName == Learning.MACRO -> "несколько действий"
-                    p.functionName.startsWith("__") -> p.functionName.trim('_')
-                    else -> p.functionName
+            val box = LinearLayout(this@PromptSkillsActivity).apply { orientation = LinearLayout.VERTICAL }
+            fun fill(q: String) {
+                box.removeAllViews()
+                val words = q.trim().lowercase().split(' ').filter { it.isNotBlank() }
+                val shown = list.filter { p -> val hay = (p.phrase + " " + p.functionName).lowercase(); words.all { hay.contains(it) } }
+                if (shown.isEmpty()) box.addView(label("Не нашёл «${q.trim()}».", 14f, dim = true).apply { setPadding(dp(8), dp(16), dp(8), 0) })
+                shown.take(200).forEach { p ->
+                    val what = when {
+                        p.functionName == Learning.MACRO -> "несколько действий"
+                        p.functionName.startsWith("__") -> p.functionName.trim('_')
+                        else -> p.functionName
+                    }
+                    val title = p.phrase.removePrefix(Learning.TEMPLATE_PREFIX).replace("#", "N")
+                    row("", title, "$what · ${p.useCount} ${FileSort.plural(p.useCount, "раз", "раза", "раз")}\n${p.argumentsJson.take(120)}",
+                        box, onLong = { forget(p.phrase) }) { forget(p.phrase) }
                 }
-                val title = p.phrase.removePrefix(Learning.TEMPLATE_PREFIX).replace("#", "N")
-                row("", title, "$what · ${p.useCount} ${FileSort.plural(p.useCount, "раз", "раза", "раз")}\n${p.argumentsJson.take(120)}",
-                    onLong = { forget(p.phrase) }) { forget(p.phrase) }
+                if (shown.size > 200) box.addView(label("…и ещё ${shown.size - 200}. Уточни поиск.", 13f, dim = true))
             }
+            if (list.size > 10) searchField("Найти фразу или действие") { fill(it) }
+            content.addView(box)
+            fill("")
             button("Забыть всё выученное") {
                 confirm("Забыть все ${list.size} фраз? Команды снова будут понимать через модель.", "Забыть всё") {
                     ui.launch { withContext(Dispatchers.IO) { dao.deleteAll() }; rebuild() }

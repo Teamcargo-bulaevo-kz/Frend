@@ -33,7 +33,7 @@ object GalleryFiles {
                 @Suppress("DEPRECATION")
                 Uri.parse(MediaStore.Images.Media.insertImage(context.contentResolver, f.absolutePath, file, null) ?: Uri.fromFile(f).toString())
             }
-        } catch (e: Exception) { lastError = e.message ?: "ошибка"; null }
+        } catch (e: Exception) { lastError = FriendlyError.local(e, "сохранить в Галерею"); null }
     }
 
     @Volatile var lastError = ""
