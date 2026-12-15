@@ -229,6 +229,15 @@ object ScheduledCommands {
         return if (victims.size == 1) "Отменил: «${victims[0].command}»." else "Отменил ${victims.size}."
     }
 
+    /** Отменить ровно одно (из списка в меню): по тексту можно задеть похожие. */
+    fun cancelById(context: Context, id: Int): String {
+        val list = jobs(context)
+        val job = list.firstOrNull { it.id == id } ?: return "Уже не запланировано."
+        cancelAlarm(context, job)
+        save(context, KEY, list.filterNot { it.id == id })
+        return "Отменил: «${job.command}»."
+    }
+
     fun rescheduleAll(context: Context) {
         val now = System.currentTimeMillis()
         val list = jobs(context)

@@ -93,16 +93,20 @@ class DrawActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         supportActionBar?.hide()
         // Продолжаем прошлый рисунок (он сохраняется сам)
-        if (!intent.getBooleanExtra(EXTRA_NEW, false)) {
-            File(dir, CURRENT).takeIf { it.exists() }?.readText()?.let { DrawModel.fromJson(it) }?.let { doc = it }
-            docId = prefs.getString("draw_doc_id", null)
-        }
+        File(dir, CURRENT).takeIf { it.exists() }?.readText()?.let { DrawModel.fromJson(it) }?.let { doc = it }
+        docId = prefs.getString("draw_doc_id", null)
         color = prefs.getInt("draw_color", if (DrawModel.lightBackground(doc.bg)) Color.BLACK else Color.WHITE)
         size = prefs.getInt("draw_size", 8)
         board = Board(this)
         setContentView(build())
         selectTool(Tool.PEN)
         refresh()
+        // Новый рисунок или фото с камеры: прошлый не теряем, он уходит в «Мои рисунки»
+        val photo = intent.getStringExtra(EXTRA_PHOTO)
+        if (savedInstanceState == null && (intent.getBooleanExtra(EXTRA_NEW, false) || photo != null)) board.post {
+            newDrawing()
+            photo?.let { setPhotoFile(File(it)) }
+        }
     }
 
     override fun onPause() {
@@ -232,7 +236,7 @@ class DrawActivity : AppCompatActivity() {
     }
 
     private fun updateControls() {
-        swatch.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color); setStroke(dp(2), Color.GRAY) }
+        swatch.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(this@DrawActivity.color); setStroke(dp(2), Color.GRAY) }
         sizeLabel.text = if (tool == Tool.TEXT) "Размер текста: $size" else "Толщина: $size"
         preview.set(if (tool == Tool.ERASER) Color.GRAY else color, strokeWidth() * board.view.scale, if (tool == Tool.ERASER) 255 else alpha())
         fillBtn.visibility = if (tool == Tool.RECT || tool == Tool.ELLIPSE) View.VISIBLE else View.GONE
@@ -308,11 +312,18 @@ class DrawActivity : AppCompatActivity() {
         updateControls(); refresh()
     }
 
-    private fun setPhoto(uri: Uri) {
+    private fun setPhoto(uri: Uri) = setPhotoFrom { contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } }
+
+    // Снимок с камеры пересохраняется под размер холста, исходная копия больше не нужна
+    private fun setPhotoFile(f: File) = setPhotoFrom {
+        BitmapFactory.decodeFile(f.absolutePath).also { if (f.parentFile == dir && f.name.startsWith("bg_")) f.delete() }
+    }
+
+    private fun setPhotoFrom(decode: () -> Bitmap?) {
         ui.launch {
             val path = withContext(Dispatchers.IO) {
                 try {
-                    val bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
+                    val bmp = decode() ?: return@withContext null
                     val k = 2048f / maxOf(bmp.width, bmp.height)
                     val small = if (k < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt(), (bmp.height * k).toInt(), true) else bmp
                     val f = File(dir, "bg_${System.currentTimeMillis()}.jpg")
@@ -338,7 +349,7 @@ class DrawActivity : AppCompatActivity() {
                 val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 line.forEach { c ->
                     r.addView(View(this).apply {
-                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (c == color) 3 else 1), if (c == color) 0xFF7C7CFF.toInt() else Color.GRAY) }
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (c == this@DrawActivity.color) 3 else 1), if (c == this@DrawActivity.color) 0xFF7C7CFF.toInt() else Color.GRAY) }
                         setOnClickListener { useColor(c); dialog?.dismiss() }
                     }, LinearLayout.LayoutParams(dp(32), dp(32)).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
                 }
@@ -738,6 +749,11 @@ class DrawActivity : AppCompatActivity() {
             "{\"t\":\"line\",\"x1\":..,\"y1\":..,\"x2\":..,\"y2\":..}, {\"t\":\"arrow\",\"x1\":..,\"y1\":..,\"x2\":..,\"y2\":..}, {\"t\":\"text\",\"x\":..,\"y\":..,\"s\":\"подпись\"}, " +
             "{\"t\":\"poly\",\"pts\":[x,y,…]}. Сохрани расположение и подписи наброска, выровняй, сделай ровные линии и аккуратные подписи."
 
+        const val EXTRA_PHOTO = "photo"
+
         fun intent(context: Context) = Intent(context, DrawActivity::class.java)
+
+        /** Рисовать поверх снимка (файл в памяти приложения). */
+        fun photoIntent(context: Context, path: String) = Intent(context, DrawActivity::class.java).putExtra(EXTRA_PHOTO, path)
     }
 }

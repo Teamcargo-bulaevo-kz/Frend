@@ -36,28 +36,64 @@ class ExplorerActivity : KitActivity() {
     private var rootOfWalk: File? = null
     private val fmt = SimpleDateFormat("d MMM yyyy, HH:mm", Locale("ru"))
 
+    private var filter = ""
+    private var sort = 0          // 0 — по имени, 1 — сначала новые, 2 — сначала большие
+    private var generation = 0    // старая загрузка не дописывает строки в новую папку
+
     override fun build() {
         val d = dir
+        val gen = ++generation
         if (d == null) { places(); return }
         setScreenTitle(d.name.ifEmpty { "Телефон" })
         content.addView(label(shortPath(d), 12.5f, dim = true).apply { setPadding(dp(2), 0, 0, dp(6)) })
+        val loading = label("Загружаю…", 13f, dim = true)
+        content.addView(loading)
         ui.launch {
-            val items = withContext(Dispatchers.IO) {
-                (d.listFiles()?.toList().orEmpty()).filter { !it.name.startsWith(".") }
-                    .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+            val items = withContext(Dispatchers.IO) { d.listFiles()?.toList().orEmpty().filter { !it.name.startsWith(".") } }
+            if (gen != generation) return@launch
+            content.removeView(loading)
+            if (items.isEmpty()) { empty(if (d.canRead()) "Папка пуста" else "Нет доступа к папке. Разреши «Доступ ко всем файлам» на первом экране проводника."); return@launch }
+            val list = LinearLayout(this@ExplorerActivity).apply { orientation = LinearLayout.VERTICAL }
+            if (items.size > 12) {
+                val tools = LinearLayout(this@ExplorerActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+                val search = field("Найти в папке (${items.size})", filter)
+                search.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun afterTextChanged(s: android.text.Editable?) { filter = s?.toString().orEmpty(); fill(list, items) }
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                })
+                tools.addView(search, LinearLayout.LayoutParams(0, -2, 1f))
+                val sortBtn = com.google.android.material.button.MaterialButton(this@ExplorerActivity, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
+                sortBtn.text = SORTS[sort]; sortBtn.isAllCaps = false; sortBtn.textSize = 13f; sortBtn.contentDescription = "Порядок"
+                sortBtn.setOnClickListener { sort = (sort + 1) % SORTS.size; sortBtn.text = SORTS[sort]; fill(list, items) }
+                tools.addView(sortBtn, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+                content.addView(tools)
             }
-            if (items.isEmpty()) empty(if (d.canRead()) "Папка пуста" else "Нет доступа к папке. Разреши «Доступ ко всем файлам».")
-            val shown = items.take(500)
-            shown.forEach { f ->
-                if (f.isDirectory) {
-                    val n = f.list()?.count { !it.startsWith(".") } ?: 0
-                    row("📁", f.name, "$n ${FileSort.plural(n, "объект", "объекта", "объектов")}", onLong = { info(f) }) { go(f) }
-                } else {
-                    row(icon(f), f.name, "${DeviceReport.bytes(f.length())} · ${fmt.format(Date(f.lastModified()))}", onLong = { fileMenu(f) }) { openFile(f) }
-                }
-            }
-            if (items.size > shown.size) content.addView(label("…и ещё ${items.size - shown.size}", 13f, dim = true))
+            content.addView(list)
+            fill(list, items)
         }
+    }
+
+    private fun fill(list: LinearLayout, items: List<File>) {
+        list.removeAllViews()
+        val q = filter.trim().lowercase()
+        val sorted = items.filter { q.isEmpty() || it.name.lowercase().contains(q) }.sortedWith(
+            when (sort) {
+                1 -> compareBy<File>({ !it.isDirectory }, { -it.lastModified() })
+                2 -> compareBy<File>({ !it.isDirectory }, { -it.length() }, { it.name.lowercase() })
+                else -> compareBy<File>({ !it.isDirectory }, { it.name.lowercase() })
+            })
+        if (sorted.isEmpty()) { list.addView(label("Ничего не нашлось по «$filter».", 14f, dim = true).apply { setPadding(dp(8), dp(20), dp(8), 0) }); return }
+        val shown = sorted.take(500)
+        shown.forEach { f ->
+            if (f.isDirectory) {
+                val n = f.list()?.count { !it.startsWith(".") } ?: 0
+                row("📁", f.name, "$n ${FileSort.plural(n, "объект", "объекта", "объектов")}", list, onLong = { info(f) }) { go(f) }
+            } else {
+                row(icon(f), f.name, "${DeviceReport.bytes(f.length())} · ${fmt.format(Date(f.lastModified()))}", list, onLong = { fileMenu(f) }) { openFile(f) }
+            }
+        }
+        if (sorted.size > shown.size) list.addView(label("…и ещё ${sorted.size - shown.size}. Уточни поиск.", 13f, dim = true))
     }
 
     private fun places() {
@@ -88,7 +124,7 @@ class ExplorerActivity : KitActivity() {
 
     private fun go(f: File) {
         if (dir == null) rootOfWalk = f
-        dir = f
+        dir = f; filter = ""
         rebuild()
     }
 
@@ -96,6 +132,7 @@ class ExplorerActivity : KitActivity() {
         val d = dir ?: return finish()
         val parent = d.parentFile
         dir = if (d == rootOfWalk || parent == null || !parent.canRead()) null else parent
+        filter = ""
         if (d == rootOfWalk) rootOfWalk = null
         rebuild()
     }
@@ -233,6 +270,8 @@ class ExplorerActivity : KitActivity() {
             showText(f.name, text)
         }
     }
+
+    companion object { private val SORTS = listOf("А-Я", "Новые", "Большие") }
 }
 
 private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {

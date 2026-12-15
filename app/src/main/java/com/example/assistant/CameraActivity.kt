@@ -57,7 +57,9 @@ import java.util.concurrent.Executors
  *  «Что это?» — модель со зрением (Groq) объясняет, что в кадре, и отвечает голосом;
  *  «Прочитать» — читает текст в кадре (вывески, этикетки, документы) и переводит, если он не по-русски;
  *  «Спросить» — свой вопрос про то, что видно; «🗣» — озвучивать новые предметы, которые появляются в кадре.
- * Частота распознавания зависит от режима энергопотребления. Ответы попадают в чат.
+ * Частота распознавания зависит от режима энергопотребления. Ответы попадают в чат и в историю камеры («🕘»).
+ * Режим «Текст» выключает рамки (меньше нагрузка): наведи на текст и коснись экрана, чтобы прочитать.
+ * Два пальца — приближение, касание в режиме «Предметы» — фокус в точку. «📸» — снимок в Галерею, можно дорисовать.
  */
 class CameraActivity : AppCompatActivity() {
 
@@ -83,6 +85,10 @@ class CameraActivity : AppCompatActivity() {
     private var asking = false
     @Volatile private var lastLabels: List<String> = emptyList()
     private val spokenAt = HashMap<String, Long>()
+    private var textMode = false
+    private lateinit var modeBtn: MaterialButton
+    private lateinit var answerHead: TextView
+    private val prefs by lazy { getSharedPreferences("assistant_prefs", MODE_PRIVATE) }
 
     private val detector by lazy {
         ObjectDetection.getClient(ObjectDetectorOptions.Builder().setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
@@ -101,6 +107,7 @@ class CameraActivity : AppCompatActivity() {
         analysisExecutor = Executors.newSingleThreadExecutor()
         front = savedInstanceState?.getBoolean("front") ?: false
         narrate = savedInstanceState?.getBoolean("narrate") ?: false
+        textMode = savedInstanceState?.getBoolean("text") ?: (intent.getStringExtra(EXTRA_ASK) == "read")
         setContentView(build())
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else permission.launch(Manifest.permission.CAMERA)
@@ -112,7 +119,7 @@ class CameraActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean("front", front); outState.putBoolean("narrate", narrate)
+        outState.putBoolean("front", front); outState.putBoolean("narrate", narrate); outState.putBoolean("text", textMode)
     }
 
     override fun onDestroy() {
@@ -139,13 +146,18 @@ class CameraActivity : AppCompatActivity() {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(28), dp(8), dp(4)); gravity = Gravity.CENTER_VERTICAL
         }
-        top.addView(chip("✕") { finish() })
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        narrateBtn = chip(if (narrate) "🗣 Озвучиваю" else "🗣 Озвучивать") { toggleNarrate() }
-        top.addView(narrateBtn)
-        top.addView(chip("🔦") { camera?.let { c -> c.cameraControl.enableTorch(c.cameraInfo.torchState.value != 1) } })
-        top.addView(chip("🔄") { front = !front; startCamera() })
+        top.addView(chip("✕") { finish() }.apply { contentDescription = "Закрыть" })
+        modeBtn = chip("") { setTextMode(!textMode) }
+        top.addView(modeBtn)
+        val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        narrateBtn = chip(if (narrate) "🗣 Озвучиваю" else "🗣") { toggleNarrate() }.apply { contentDescription = "Озвучивать новые предметы" }
+        topRight.addView(narrateBtn)
+        topRight.addView(chip("🔦") { camera?.let { c -> c.cameraControl.enableTorch(c.cameraInfo.torchState.value != 1) } }.apply { contentDescription = "Фонарик" })
+        topRight.addView(chip("🔄") { front = !front; startCamera() }.apply { contentDescription = "Сменить камеру" })
+        top.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(topRight) },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        setupGestures()
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(20))
@@ -153,16 +165,35 @@ class CameraActivity : AppCompatActivity() {
         }
         scene = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; text = "Смотрю…" }
         bottom.addView(scene)
+        answerHead = TextView(this).apply {
+            setTextColor(Color.rgb(150, 200, 255)); textSize = 13f; visibility = View.GONE
+            text = "Ответ"; setPadding(0, dp(6), 0, dp(2))
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(answerHead, LinearLayout.LayoutParams(0, -2, 1f))
+        fun small(t: String, desc: String, a: () -> Unit) = TextView(this).apply {
+            text = t; textSize = 16f; setTextColor(Color.WHITE); contentDescription = desc
+            setPadding(dp(12), dp(4), dp(12), dp(4)); setOnClickListener { a() }
+        }
+        val headBtns = listOf(small("📋", "Копировать") { copyAnswer() }, small("🔇", "Замолчать") { Speaker.stop() },
+            small("✕", "Скрыть ответ") { Speaker.stop(); answerBox.visibility = View.GONE; answerHead.visibility = View.GONE; headBtnsVisible(false) })
+        headBtns.forEach { head.addView(it) }
+        answerButtons = headBtns
+        headBtnsVisible(false)
+        bottom.addView(head)
         answer = TextView(this).apply { setTextColor(Color.rgb(230, 240, 255)); textSize = 15f; setTextIsSelectable(true) }
         answerBox = ScrollView(this).apply { addView(answer); visibility = View.GONE }
-        bottom.addView(answerBox, LinearLayout.LayoutParams(-1, dp(140)).apply { topMargin = dp(6) })
+        bottom.addView(answerBox, LinearLayout.LayoutParams(-1, dp(140)).apply { topMargin = dp(2) })
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(chip("🔍 Что это?") { describe() })
         row.addView(chip("📖 Прочитать") { read() })
         row.addView(chip("❓ Спросить") { askDialog() })
+        row.addView(chip("📸 Снимок") { snapshot() })
+        row.addView(chip("🕘 История") { showHistory() })
         row.addView(chip("💬 В чат") { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) })
         bottom.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        updateMode()
         return root
     }
 
@@ -193,7 +224,7 @@ class CameraActivity : AppCompatActivity() {
     private fun analyze(proxy: ImageProxy) {
         val now = SystemClock.elapsedRealtime()
         val media = proxy.image
-        if (busy || media == null || now - lastAt < intervalMs()) { proxy.close(); return }
+        if (textMode || busy || media == null || now - lastAt < intervalMs()) { proxy.close(); return }
         busy = true; lastAt = now; frame++
         val rot = proxy.imageInfo.rotationDegrees
         val w = if (rot % 180 == 0) proxy.width else proxy.height
@@ -212,7 +243,7 @@ class CameraActivity : AppCompatActivity() {
                     Box(VisionLabels.mapBox(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), w, h, overlay.width, overlay.height, front),
                         best?.let { "${VisionLabels.ru(it.text)} ${(it.confidence * 100).toInt()}%" } ?: "предмет")
                 }
-                overlay.set(boxes)
+                overlay.set(if (textMode) emptyList() else boxes)
                 if (labels.isSuccessful && frame % 3 == 1) {
                     val l = labels.result.orEmpty().map { it.text to it.confidence }
                     val objLabels = objs.flatMap { o -> o.labels.map { it.text to it.confidence } }
@@ -281,6 +312,8 @@ class CameraActivity : AppCompatActivity() {
             } catch (e: Exception) { FriendlyError.text(e) }
             asking = false
             show(text)
+            prefs.edit().putString("camera_log", CameraLog.add(prefs.getString("camera_log", null),
+                CameraLog.Entry(System.currentTimeMillis(), title, text))).apply()
             Speaker.speak(this@CameraActivity, VisualSpec.plain(text))
             withContext(Dispatchers.IO) {
                 try {
@@ -293,9 +326,103 @@ class CameraActivity : AppCompatActivity() {
     }
 
     private fun show(text: String) {
-        answerBox.visibility = View.VISIBLE
+        answerBox.visibility = View.VISIBLE; answerHead.visibility = View.VISIBLE; headBtnsVisible(true)
         answer.text = text
         answerBox.post { answerBox.scrollTo(0, 0) }
+    }
+
+    // ---------------------------------------------------------------- режимы, жесты, снимок, история
+
+    private var answerButtons: List<View> = emptyList()
+    private fun headBtnsVisible(v: Boolean) = answerButtons.forEach { it.visibility = if (v) View.VISIBLE else View.GONE }
+
+    private fun setTextMode(on: Boolean) {
+        textMode = on
+        if (on) { overlay.set(emptyList()); if (narrate) toggleNarrate() }
+        updateMode()
+    }
+
+    private fun updateMode() {
+        modeBtn.text = if (textMode) "📖 Текст" else "🔲 Предметы"
+        modeBtn.contentDescription = "Режим: " + if (textMode) "текст, нажми для предметов" else "предметы, нажми для текста"
+        narrateBtn.isEnabled = !textMode
+        scene.text = if (textMode) "Наведи на текст и коснись экрана — прочитаю и переведу." else "Смотрю…"
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun setupGestures() {
+        val scale = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                val c = camera ?: return false
+                val now = c.cameraInfo.zoomState.value?.zoomRatio ?: 1f
+                c.cameraControl.setZoomRatio(now * d.scaleFactor)
+                return true
+            }
+        })
+        val tap = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
+                if (textMode) { read(); return true }
+                camera?.let { c ->
+                    val point = preview.meteringPointFactory.createPoint(e.x, e.y)
+                    c.cameraControl.startFocusAndMetering(androidx.camera.core.FocusMeteringAction.Builder(point).build())
+                }
+                return true
+            }
+            override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                camera?.cameraControl?.setZoomRatio(1f); return true
+            }
+        })
+        overlay.setOnTouchListener { _, ev -> scale.onTouchEvent(ev); if (!scale.isInProgress) tap.onTouchEvent(ev); true }
+    }
+
+    private fun copyAnswer() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Ответ", answer.text))
+        Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Снимок кадра: в Галерею, дальше — дорисовать, поделиться или спросить. */
+    private fun snapshot() {
+        val bmp = preview.bitmap ?: run { Toast.makeText(this, "Кадр ещё не готов", Toast.LENGTH_SHORT).show(); return }
+        ui.launch {
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH-mm-ss", java.util.Locale.getDefault()).format(java.util.Date())
+            val (uri, local) = withContext(Dispatchers.IO) {
+                val u = GalleryFiles.save(applicationContext, bmp, "Камера $stamp", jpeg = true)
+                // Своя копия — чтобы рисовалка могла взять её фоном без доступа к Галерее
+                val f = java.io.File(java.io.File(filesDir, "drawings").apply { mkdirs() }, "bg_${System.currentTimeMillis()}.jpg")
+                try { f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) } } catch (_: Exception) {}
+                u to f
+            }
+            val msg = if (uri != null) "Снимок сохранён в Галерею (${GalleryFiles.FOLDER})." else "В Галерею не сохранилось: ${GalleryFiles.lastError}. Снимок можно дорисовать."
+            val b = AlertDialog.Builder(this@CameraActivity).setTitle("📸 Снимок").setMessage(msg)
+                .setPositiveButton("🎨 Дорисовать") { _, _ -> startActivity(DrawActivity.photoIntent(this@CameraActivity, local.absolutePath)) }
+                .setNegativeButton("Готово", null)
+            if (uri != null) b.setNeutralButton("📤 Поделиться") { _, _ ->
+                try {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Поделиться снимком"))
+                } catch (_: Exception) { Toast.makeText(this@CameraActivity, "Некуда отправить", Toast.LENGTH_SHORT).show() }
+            }
+            b.show()
+        }
+    }
+
+    /** Что спрашивал у камеры раньше: нажатие показывает ответ целиком. */
+    private fun showHistory() {
+        val log = CameraLog.parse(prefs.getString("camera_log", null))
+        if (log.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("🕘 История камеры").setMessage("Пока пусто. Нажми «Что это?», «Прочитать» или задай вопрос — ответы сохранятся здесь.")
+                .setPositiveButton("OK", null).show(); return
+        }
+        val f = java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale("ru"))
+        val items = log.map { "${f.format(java.util.Date(it.at))} · ${it.question}\n${it.answer.replace('\n', ' ').take(90)}" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("🕘 История камеры").setItems(items) { _, i ->
+            val e = log[i]
+            AlertDialog.Builder(this).setTitle(e.question).setMessage(e.answer)
+                .setPositiveButton("Показать") { _, _ -> show(e.answer) }
+                .setNeutralButton("Удалить") { _, _ -> prefs.edit().putString("camera_log", CameraLog.remove(prefs.getString("camera_log", null), e.at)).apply() }
+                .setNegativeButton("Закрыть", null).show()
+        }.setNegativeButton("Закрыть", null).show()
     }
 
     // ---------------------------------------------------------------- рамки поверх видео

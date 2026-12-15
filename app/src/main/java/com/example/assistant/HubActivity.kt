@@ -9,6 +9,7 @@ import com.google.android.material.card.MaterialCardView
  * Меню возможностей: всё, что умеет ассистент, — кнопками по разделам. Одни открывают свои экраны
  * (заметки, проводник, промпт и навыки, мини-приложения, музыку), другие сразу выполняют команду в чате
  * («что тратит заряд»), третьи вставляют начало просьбы («Объясни на доске: …»), чтобы дописать своё.
+ * Сверху поиск по названиям и ключевым словам и «Недавние» (последние открытые плитки).
  */
 class HubActivity : KitActivity() {
 
@@ -16,72 +17,116 @@ class HubActivity : KitActivity() {
 
     companion object { const val EXTRA_SCHEDULED = "scheduled" }
 
-    private class Tile(val icon: String, val title: String, val action: () -> Unit)
+    private class Tile(val icon: String, val title: String, val keys: String = "", val action: () -> Unit)
+
+    private var query = ""
+    private lateinit var groupsBox: LinearLayout
+    private val prefs by lazy { getSharedPreferences("assistant_prefs", MODE_PRIVATE) }
+
+    private fun groups(): List<Pair<String, List<Tile>>> = listOf(
+        "Помощник" to listOf(
+            Tile("📝", "Заметки и память", "запиши факт база знаний") { open(NotesActivity::class.java) },
+            Tile("📂", "Проводник", "файлы папки загрузки") { open(ExplorerActivity::class.java) },
+            Tile("🧠", "Промпт и навыки", "характер личность инструкция") { open(PromptSkillsActivity::class.java) },
+            Tile("⏰", "Запланировано", "напоминание будильник расписание позже") { scheduled() },
+            Tile("🗣", "Разговор голосом", "диалог микрофон") { WakeWordService.startDialog(this); finish() },
+            Tile("🧩", "Мини-приложения", "песочница игра калькулятор") { startActivity(Intent(this, SandboxActivity::class.java).putExtra(SandboxActivity.EXTRA_LIST, true)) }
+        ),
+        "Создавать" to listOf(
+            Tile("🎨", "Рисовать", "рисовалка холст кисть набросок") { startActivity(DrawActivity.intent(this)) },
+            Tile("📷", "Умная камера", "распознать прочитать перевести фото снимок") { startActivity(CameraActivity.intent(this)) },
+            Tile("🧑‍🏫", "Объясни на доске", "урок шаги") { prefill("Объясни на доске по шагам: ") },
+            Tile("📐", "Начерти чертёж", "размеры") { prefill("Начерти чертёж с размерами: ") },
+            Tile("📈", "График функции", "математика") { prefill("Построй на доске график функции y = ") },
+            Tile("🔺", "Задача по геометрии", "треугольник математика") { prefill("Реши задачу по геометрии с чертежом на доске: ") },
+            Tile("🔀", "Блок-схема", "алгоритм") { prefill("Покажи блок-схемой: ") },
+            Tile("🧭", "Карта мыслей", "идеи") { prefill("Сделай карту мыслей: ") },
+            Tile("📊", "Диаграмма", "проценты") { prefill("Покажи диаграммой: ") },
+            Tile("📋", "Таблица / сравнение", "сравни") { prefill("Сравни таблицей: ") },
+            Tile("🗺", "Схема / план", "план комнаты") { prefill("Нарисуй схему: ") }
+        ),
+        "Экран" to listOf(
+            Tile("👁", "Что на экране", "посмотри") { finish(); ScreenQuick.ask(this, 900L) },
+            Tile("Aあ", "Перевести экран", "перевод язык") { finish(); ScreenQuick.translate(this, 900L) },
+            Tile("📡", "Живой экран", "следить") { ScreenQuick.toggleLive(this) },
+            Tile("🤖", if (ScreenAgent.mode(this)) "Управление: вкл" else "Управление экраном", "агент нажимать") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
+            Tile("🖐", "Сделай за меня", "нажми открой") { prefill("На экране ") },
+            Tile("📲", "Приложения и интеграции", "frend connect github") { open(AppsActivity::class.java) }
+        ),
+        "Обучение" to listOf(
+            Tile("🎓", "Задачи, ассоциации, мысли", "научись обучение") { open(LearningActivity::class.java) },
+            Tile("🌙", "Ночное обучение", "сон ночь") { run("начни ночное обучение") },
+            Tile("🔀", "Сценарии и схемы алгоритмов", "редактор шаги") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
+            Tile("⏺", "Записать показом", "запись сценария") { run("запиши сценарий") },
+            Tile("🧠", "Опыт и привычки", "награды эпизоды") { startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3)) },
+            Tile("📚", "Мои навыки", "умения") { run("мои навыки") },
+            Tile("🧾", "Что ты выучил", "выученное") { run("чему ты научился") }
+        ),
+        "Телефон" to listOf(
+            Tile("📱", "Сводка телефона", "состояние память батарея") { run("состояние телефона") },
+            Tile("🔋", "Кто тратит заряд", "батарея аккумулятор") { run("какие приложения тратят заряд") },
+            Tile("💾", "Что занимает место", "память хранилище") { run("что занимает место") },
+            Tile("🗂", "Разложить загрузки", "сортировать файлы") { run("разложи загрузки по папкам") },
+            Tile("🔔", "Уведомления", "прочитай") { run("прочитай уведомления") },
+            Tile("🎛", "Переключатели", "вайфай блютуз фонарик") { prefill("Выключи ") }
+        ),
+        "Музыка" to listOf(
+            Tile("🎵", "Плеер", "песни треки") { open(MusicActivity::class.java) },
+            Tile("🌊", "Моя волна", "рекомендации") { run("включи мою волну") },
+            Tile("✨", "Под настроение", "музыка") { prefill("Включи музыку под настроение: ") }
+        ),
+        "Настройки" to listOf(
+            Tile("⚙️", "Настройки", "параметры голос энергия разрешения") { open(SettingsActivity::class.java) }
+        )
+    )
 
     override fun build() {
-        group("Помощник", listOf(
-            Tile("📝", "Заметки и память") { open(NotesActivity::class.java) },
-            Tile("📂", "Проводник") { open(ExplorerActivity::class.java) },
-            Tile("🧠", "Промпт и навыки") { open(PromptSkillsActivity::class.java) },
-            Tile("⏰", "Запланировано") { scheduled() },
-            Tile("🗣", "Разговор голосом") { WakeWordService.startDialog(this); finish() },
-            Tile("🧩", "Мини-приложения") { startActivity(Intent(this, SandboxActivity::class.java).putExtra(SandboxActivity.EXTRA_LIST, true)) }
-        ))
-        group("Доска, схемы и диаграммы", listOf(
-            Tile("🧑‍🏫", "Объясни на доске") { prefill("Объясни на доске по шагам: ") },
-            Tile("📐", "Начерти чертёж") { prefill("Начерти чертёж с размерами: ") },
-            Tile("📈", "График функции") { prefill("Построй на доске график функции y = ") },
-            Tile("🔺", "Задача по геометрии") { prefill("Реши задачу по геометрии с чертежом на доске: ") },
-            Tile("🔀", "Блок-схема") { prefill("Покажи блок-схемой: ") },
-            Tile("🧭", "Карта мыслей") { prefill("Сделай карту мыслей: ") },
-            Tile("📊", "Диаграмма") { prefill("Покажи диаграммой: ") },
-            Tile("📋", "Таблица / сравнение") { prefill("Сравни таблицей: ") },
-            Tile("🗺", "Схема / план") { prefill("Нарисуй схему: ") }
-        ))
-        group("Экран", listOf(
-            Tile("👁", "Что на экране") { finish(); ScreenQuick.ask(this, 900L) },
-            Tile("Aあ", "Перевести экран") { finish(); ScreenQuick.translate(this, 900L) },
-            Tile("📡", "Живой экран") { ScreenQuick.toggleLive(this) },
-            Tile("🤖", if (ScreenAgent.mode(this)) "Управление: вкл" else "Управление экраном") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
-            Tile("🖐", "Сделай за меня") { prefill("На экране ") },
-            Tile("🎓", "Обучение: задачи, ассоциации, мысли") { open(LearningActivity::class.java) },
-            Tile("🌙", "Ночное обучение") { run("начни ночное обучение") },
-            Tile("📲", "Приложения и интеграции") { open(AppsActivity::class.java) },
-            Tile("🔀", "Схемы алгоритмов") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
-            Tile("📜", "Сценарии и обучение") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
-            Tile("⏺", "Записать показом") { run("запиши сценарий") }
-        ))
-        group("Телефон", listOf(
-            Tile("📱", "Сводка телефона") { run("состояние телефона") },
-            Tile("🔋", "Кто тратит заряд") { run("какие приложения тратят заряд") },
-            Tile("💾", "Что занимает место") { run("что занимает место") },
-            Tile("🗂", "Разложить загрузки") { run("разложи загрузки по папкам") },
-            Tile("🔔", "Уведомления") { run("прочитай уведомления") },
-            Tile("🎛", "Переключатели") { prefill("Выключи ") }
-        ))
-        group("Музыка", listOf(
-            Tile("🎵", "Плеер") { open(MusicActivity::class.java) },
-            Tile("🌊", "Моя волна") { run("включи мою волну") },
-            Tile("✨", "Под настроение") { prefill("Включи музыку под настроение: ") }
-        ))
-        group("Настройки", listOf(
-            Tile("⚙️", "Настройки") { open(SettingsActivity::class.java) },
-            Tile("📷", "Умная камера") { startActivity(CameraActivity.intent(this)) },
-            Tile("🎨", "Рисовать") { startActivity(DrawActivity.intent(this)) },
-            Tile("🧠", "Опыт и привычки") { startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3)) },
-            Tile("📚", "Мои навыки") { run("мои навыки") },
-            Tile("🧾", "Что ты выучил") { run("чему ты научился") }
-        ))
+        val search = field("Найти функцию: камера, заметки, перевод…", query)
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { query = s?.toString().orEmpty(); fillGroups() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        groupsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(groupsBox)
+        fillGroups()
         if (intent.getBooleanExtra(EXTRA_SCHEDULED, false)) { intent.removeExtra(EXTRA_SCHEDULED); scheduled() }
     }
 
+    private fun fillGroups() {
+        groupsBox.removeAllViews()
+        val all = groups()
+        val q = query.trim().lowercase()
+        if (q.isNotEmpty()) {
+            val words = q.split(Regex("\\s+"))
+            val found = all.flatMap { it.second }.filter { t -> val hay = (t.title + " " + t.keys).lowercase(); words.all { w -> hay.contains(w) } }
+                .distinctBy { it.title }
+            if (found.isEmpty()) {
+                groupsBox.addView(label("Не нашёл «$query». Можно просто попросить ассистента в чате.", 14f, dim = true).apply { setPadding(dp(4), dp(20), dp(4), dp(8)) })
+                button("💬 Спросить в чате: «$query»", groupsBox) { prefill(query) }
+            } else group("Найдено", found)
+            return
+        }
+        val recent = prefs.getString("hub_recent", "").orEmpty().split('\n').filter { it.isNotBlank() }
+        val byTitle = all.flatMap { it.second }.associateBy { it.title }
+        val recentTiles = recent.mapNotNull { byTitle[it] }.take(6)
+        if (recentTiles.size >= 2) group("Недавние", recentTiles)
+        all.forEach { (title, tiles) -> group(title, tiles) }
+    }
+
+    private fun remember(t: Tile) {
+        val list = listOf(t.title) + prefs.getString("hub_recent", "").orEmpty().split('\n').filter { it.isNotBlank() && it != t.title }
+        prefs.edit().putString("hub_recent", list.take(9).joinToString("\n")).apply()
+    }
+
     private fun group(title: String, tiles: List<Tile>) {
-        section(title)
+        groupsBox.addView(label(title, 17f, bold = true).apply { setPadding(dp(2), dp(16), dp(2), dp(6)) })
         tiles.chunked(3).forEach { rowTiles ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             rowTiles.forEach { t -> row.addView(tile(t), LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(6); bottomMargin = dp(6) }) }
             repeat(3 - rowTiles.size) { row.addView(android.view.View(this), LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(6) }) }
-            content.addView(row)
+            groupsBox.addView(row)
         }
     }
 
@@ -99,7 +144,7 @@ class HubActivity : KitActivity() {
             isClickable = true; isFocusable = true
             contentDescription = t.title
             addView(inner)
-            setOnClickListener { t.action() }
+            setOnClickListener { remember(t); t.action() }
         }
     }
 
@@ -117,13 +162,30 @@ class HubActivity : KitActivity() {
     private fun scheduled() {
         val jobs = ScheduledCommands.jobs(this).sortedBy { it.at }
         val items = jobs.map { (if (it.daily) "каждый день · " else "") + ScheduledCommands.describeWhen(it.at) + "\n" + it.command }.toTypedArray()
-        val b = androidx.appcompat.app.AlertDialog.Builder(this).setTitle(if (jobs.isEmpty()) "Ничего не запланировано" else "Запланировано (нажми, чтобы отменить)")
+        val b = androidx.appcompat.app.AlertDialog.Builder(this).setTitle(if (jobs.isEmpty()) "Ничего не запланировано" else "Запланировано")
         if (jobs.isEmpty()) b.setMessage("Скажи или напиши: «через 5 минут напиши Максиму в WhatsApp доброе утро», «в 23:00 выключи Wi-Fi», «каждый день в 7:30 включи мою волну».")
-        else b.setItems(items) { _, i ->
-            confirm("Отменить «${jobs[i].command}»?", "Отменить") { toast(ScheduledCommands.cancel(this, jobs[i].command)) }
-        }
+        else b.setItems(items) { _, i -> jobMenu(jobs[i]) }
         b.setPositiveButton("Добавить") { _, _ -> addScheduled() }.setNegativeButton("Закрыть", null)
             .setNeutralButton("Что выполнено") { _, _ -> history() }.show()
+    }
+
+    /** Одно запланированное: выполнить сейчас, перенести, отменить. */
+    private fun jobMenu(job: ScheduledCommands.Job) {
+        val acts = arrayOf("▶ Выполнить сейчас", "🕑 Перенести", "✕ Отменить")
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle(job.command).setItems(acts) { _, k ->
+            when (k) {
+                0 -> run(job.command)
+                1 -> {
+                    val whenField = field("Когда: через 10 минут · в 8:30 · завтра в 9")
+                    formDialog("Перенести «${job.command.take(40)}»", listOf(whenField), "Перенести") { (w) ->
+                        val parsed = ScheduledCommands.parse("$w ${job.command}".trim()) ?: ScheduledCommands.parse("запланируй $w ${job.command}")
+                        if (parsed == null) toast("Не понял время. Пример: «через 10 минут» или «в 8:30»")
+                        else { ScheduledCommands.cancelById(this, job.id); toast(ScheduledCommands.add(this, parsed.command, parsed.at, job.daily || parsed.daily)) }
+                    }
+                }
+                else -> confirm("Отменить «${job.command}»?", "Отменить") { toast(ScheduledCommands.cancelById(this, job.id)) }
+            }
+        }.setNegativeButton("Назад") { _, _ -> scheduled() }.show()
     }
 
     /** Журнал: что и с каким результатом выполнилось по расписанию. */
