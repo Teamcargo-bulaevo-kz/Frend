@@ -130,6 +130,8 @@ class CameraActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    override fun attachBaseContext(newBase: Context) { super.attachBaseContext(AppSettings.wrap(newBase)) }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun build(): View {

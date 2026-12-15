@@ -76,6 +76,9 @@ abstract class KitActivity : AppCompatActivity() {
         }
         setContentView(root)
         build()
+        // Мягкое появление экрана
+        content.alpha = 0f
+        content.animate().alpha(1f).setDuration(180).start()
     }
 
     override fun onDestroy() {

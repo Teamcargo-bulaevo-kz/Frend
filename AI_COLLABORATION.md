@@ -551,3 +551,11 @@ This file is the persistent handoff point for every work session on this reposit
 - `SettingsActivity.busyDialog` для долгих действий.
 - Исправлена сборка 1.68: `color` внутри `GradientDrawable().apply` указывал на свойство Drawable.
 Тесты: `AuditTest` (JVM-стенд). На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: единый вид (1.70)
+Этап 4 ТЗ, последний.
+- `Welcome` (чистый Kotlin): `greeting`, `subtitle`, `defaults`, `suggestions(minuteOfDay, habits, frequent)` (привычки ±90 мин через полночь, частые от 3 раз, без повторов, до 42 символов).
+- `MainActivity.buildSuggestions` берёт `Experience.savedHabits` и успешные эпизоды в фоне; вызывается из `updateEmptyState`, когда чат становится пустым. В `activity_main.xml` id `emptyTitle`, `emptySubtitle`.
+- `DrawActivity`: цвета панелей из `chat_*` (cText, cDim, cCard, cBg, cSel), `attachBaseContext` с `AppSettings.wrap`; то же у `CameraActivity`.
+- `KitActivity`: плавное появление содержимого.
+Тесты: `WelcomeTest` (JVM-стенд, вместе с AuditTest, ChatUxTest, DrawModelTest, FollowUpTest). На телефоне НЕ проверялось.

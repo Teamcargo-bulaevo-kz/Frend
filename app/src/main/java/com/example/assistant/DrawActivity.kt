@@ -35,6 +35,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.example.assistant.DrawModel.Item
 import com.example.assistant.DrawModel.Pt
 import com.example.assistant.DrawModel.Tool
@@ -116,6 +117,15 @@ class DrawActivity : AppCompatActivity() {
 
     override fun onDestroy() { ui.cancel(); super.onDestroy() }
 
+    // Цвета панелей — те же, что у чата и меню (светлая и тёмная тема); сам холст со своим фоном
+    private val cText by lazy { ContextCompat.getColor(this, R.color.chat_text) }
+    private val cDim by lazy { ContextCompat.getColor(this, R.color.chat_text_dim) }
+    private val cCard by lazy { ContextCompat.getColor(this, R.color.chat_surface) }
+    private val cBg by lazy { ContextCompat.getColor(this, R.color.chat_bg) }
+    private val cSel by lazy { ContextCompat.getColor(this, R.color.chat_selected) }
+
+    override fun attachBaseContext(newBase: Context) { super.attachBaseContext(AppSettings.wrap(newBase)) }
+
     private fun dp(v: Float) = (v * resources.displayMetrics.density)
     private fun dp(v: Int) = dp(v.toFloat()).toInt()
 
@@ -124,11 +134,11 @@ class DrawActivity : AppCompatActivity() {
     private fun chip(text: String, big: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
         textSize = if (big) 18f else 14f
-        setTextColor(VisualView.TEXT)
+        setTextColor(cText)
         gravity = Gravity.CENTER
         minWidth = dp(40); minHeight = dp(40)
         setPadding(dp(10), dp(6), dp(10), dp(6))
-        background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(VisualView.CARD) }
+        background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(cCard) }
         setOnClickListener { onClick() }
     }
 
@@ -141,12 +151,12 @@ class DrawActivity : AppCompatActivity() {
     }
 
     private fun build(): View {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF0B0D18.toInt()) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(cBg) }
 
         // Верх: закрыть, название, отмена/повтор, по размеру, фон, мои рисунки, ещё
         undoBtn = chip("↶", true) { if (doc.undo()) refresh() }
         redoBtn = chip("↷", true) { if (doc.redo()) refresh() }
-        val title = TextView(this).apply { text = "Холст"; textSize = 18f; setTextColor(VisualView.TEXT); setPadding(dp(8), 0, dp(8), 0) }
+        val title = TextView(this).apply { text = "Холст"; textSize = 18f; setTextColor(cText); setPadding(dp(8), 0, dp(8), 0) }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(28), dp(8), dp(4)) }
         top.addView(chip("✕") { finish() }, lp())
         top.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -162,14 +172,14 @@ class DrawActivity : AppCompatActivity() {
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // Ответ помощника: сворачивается
-        answer = TextView(this).apply { setTextColor(VisualView.TEXT); textSize = 15f; setTextIsSelectable(true); setPadding(dp(12), dp(2), dp(12), dp(8)) }
+        answer = TextView(this).apply { setTextColor(cText); textSize = 15f; setTextIsSelectable(true); setPadding(dp(12), dp(2), dp(12), dp(8)) }
         answerScroll = ScrollView(this).apply { addView(answer) }
         val answerHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(6), dp(6), 0) }
-        answerHead.addView(TextView(this).apply { text = "🤖 Помощник"; setTextColor(VisualView.DIM); textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
+        answerHead.addView(TextView(this).apply { text = "🤖 Помощник"; setTextColor(cDim); textSize = 13f }, LinearLayout.LayoutParams(0, -2, 1f))
         answerHead.addView(chip("Свернуть") { answerBox.visibility = View.GONE }, lp(0))
         answerBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            background = GradientDrawable().apply { setColor(VisualView.CARD); cornerRadii = floatArrayOf(dp(16f), dp(16f), dp(16f), dp(16f), 0f, 0f, 0f, 0f) }
+            background = GradientDrawable().apply { setColor(cCard); cornerRadii = floatArrayOf(dp(16f), dp(16f), dp(16f), dp(16f), 0f, 0f, 0f, 0f) }
             addView(answerHead); addView(answerScroll, LinearLayout.LayoutParams(-1, dp(140)))
         }
         root.addView(answerBox)
@@ -177,7 +187,7 @@ class DrawActivity : AppCompatActivity() {
         // Инструменты
         val tools = Tool.values().map { t ->
             TextView(this).apply {
-                text = "${t.icon}\n${t.title}"; textSize = 11.5f; gravity = Gravity.CENTER; setTextColor(VisualView.TEXT)
+                text = "${t.icon}\n${t.title}"; textSize = 11.5f; gravity = Gravity.CENTER; setTextColor(cText)
                 setPadding(dp(8), dp(6), dp(8), dp(6)); minWidth = dp(58)
                 setOnClickListener { selectTool(t) }
             }.also { toolViews[t] = it }
@@ -187,7 +197,7 @@ class DrawActivity : AppCompatActivity() {
         // Цвет, толщина, прозрачность, заливка
         swatch = View(this).apply { setOnClickListener { choosePalette() } }
         preview = PreviewDot(this)
-        sizeLabel = TextView(this).apply { setTextColor(VisualView.DIM); textSize = 12f }
+        sizeLabel = TextView(this).apply { setTextColor(cDim); textSize = 12f }
         val sizeBar = SeekBar(this).apply { max = 59; progress = size - 1
             setOnSeekBarChangeListener(seek { v -> size = v + 1; prefs.edit().putInt("draw_size", size).apply(); updateControls() }) }
         val alphaBar = SeekBar(this).apply { max = 90; progress = opacity - 10
@@ -200,7 +210,7 @@ class DrawActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             addView(sizeLabel)
             addView(sizeBar, LinearLayout.LayoutParams(-1, dp(28)))
-            addView(TextView(context).apply { text = "Прозрачность"; setTextColor(VisualView.DIM); textSize = 12f })
+            addView(TextView(context).apply { text = "Прозрачность"; setTextColor(cDim); textSize = 12f })
             addView(alphaBar, LinearLayout.LayoutParams(-1, dp(28)))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         settings.addView(fillBtn, lp(0))
@@ -230,7 +240,7 @@ class DrawActivity : AppCompatActivity() {
         if (t == Tool.MARKER && opacity == 100) opacity = 45
         if (t != Tool.MARKER && opacity == 45) opacity = 100
         toolViews.forEach { (k, v) ->
-            v.background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(if (k == t) 0xFF3B3F8F.toInt() else VisualView.CARD) }
+            v.background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(if (k == t) cSel else cCard) }
         }
         updateControls()
     }
@@ -240,7 +250,7 @@ class DrawActivity : AppCompatActivity() {
         sizeLabel.text = if (tool == Tool.TEXT) "Размер текста: $size" else "Толщина: $size"
         preview.set(if (tool == Tool.ERASER) Color.GRAY else color, strokeWidth() * board.view.scale, if (tool == Tool.ERASER) 255 else alpha())
         fillBtn.visibility = if (tool == Tool.RECT || tool == Tool.ELLIPSE) View.VISIBLE else View.GONE
-        fillBtn.background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(if (fill) 0xFF3B3F8F.toInt() else VisualView.CARD) }
+        fillBtn.background = GradientDrawable().apply { cornerRadius = dp(12f); setColor(if (fill) cSel else cCard) }
     }
 
     private fun refresh() {
@@ -437,7 +447,7 @@ class DrawActivity : AppCompatActivity() {
             r.addView(android.widget.ImageView(this).apply {
                 File(dir, "$id.png").takeIf { it.exists() }?.let { setImageBitmap(BitmapFactory.decodeFile(it.absolutePath)) }
                 scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                background = GradientDrawable().apply { cornerRadius = dp(8f); setColor(0xFF1C1F33.toInt()) }
+                background = GradientDrawable().apply { cornerRadius = dp(8f); setColor(cCard) }
             }, LinearLayout.LayoutParams(dp(72), dp(54)).apply { marginEnd = dp(12) })
             r.addView(TextView(this).apply { text = id; textSize = 15f }, LinearLayout.LayoutParams(0, -2, 1f))
             r.setOnClickListener {

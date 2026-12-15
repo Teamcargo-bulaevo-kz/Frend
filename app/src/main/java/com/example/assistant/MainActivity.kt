@@ -232,7 +232,6 @@ class MainActivity : AppCompatActivity() {
             drawer.closeDrawers()
             showVoiceSettings()
         }
-        buildSuggestions()
 
         findViewById<ImageButton>(R.id.menuButton).setOnClickListener {
             refreshChatList()
@@ -626,7 +625,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateEmptyState() {
-        emptyState.visibility = if (adapter.itemCount == 0) View.VISIBLE else View.GONE
+        val empty = adapter.itemCount == 0
+        val wasVisible = emptyState.visibility == View.VISIBLE
+        emptyState.visibility = if (empty) View.VISIBLE else View.GONE
+        // Пустой чат открыли заново (новый чат, очистка) — свежее приветствие под текущее время
+        if (empty && !wasVisible) buildSuggestions()
     }
 
     private var liveChip: TextView? = null
@@ -686,27 +689,43 @@ class MainActivity : AppCompatActivity() {
     private fun liveLabel() = if (ScreenAssist.live(this)) "◉  Живой экран: вкл" else "○  Живой экран: выкл"
 
     /** Подсказки для пустого чата: нажал — отправилось. */
+    /** Пустой чат: приветствие по времени суток и подсказки (свои привычки, частые просьбы, примеры). */
     private fun buildSuggestions() {
         val box = findViewById<android.widget.LinearLayout>(R.id.suggestions)
-        val examples = listOf(
-            "Включи фонарик",
-            "Поставь будильник на 7:30",
-            "Включи спокойную музыку",
-            "Какая погода завтра?"
-        )
-        val dp = resources.displayMetrics.density
-        for (text in examples) {
-            box.addView(TextView(this).apply {
-                this.text = text
-                textSize = 15f
-                setTextColor(ContextCompat.getColor(context, R.color.chat_text))
-                setBackgroundResource(R.drawable.chip_bg)
-                setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
-                layoutParams = android.widget.LinearLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = (8 * dp).toInt(); gravity = android.view.Gravity.CENTER_HORIZONTAL }
-                setOnClickListener { sendPrompt(text) }
-            })
+        val cal = java.util.Calendar.getInstance()
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val minute = hour * 60 + cal.get(java.util.Calendar.MINUTE)
+        findViewById<TextView>(R.id.emptyTitle)?.text = Welcome.greeting(hour)
+        uiScope.launch {
+            val (habits, frequent) = withContext(Dispatchers.IO) {
+                try {
+                    val h = Experience.savedHabits(applicationContext).map { it.prompt to it.minuteOfDay }
+                    val f = Experience.episodes(applicationContext).takeLast(1500)
+                        .filter { it.ok && it.reward >= 0 && it.route !in setOf("guess", "explain", "feedback", "observed", "schedule") }.map { it.prompt }
+                    h to f
+                } catch (_: Exception) { emptyList<Pair<String, Int>>() to emptyList<String>() }
+            }
+            val list = Welcome.suggestions(minute, habits, frequent)
+            val personal = list.isNotEmpty() && list.first() !in Welcome.defaults(hour)
+            findViewById<TextView>(R.id.emptySubtitle)?.text = Welcome.subtitle(hour, personal)
+            box.removeAllViews()
+            val dp = resources.displayMetrics.density
+            list.forEachIndexed { i, text ->
+                box.addView(TextView(this@MainActivity).apply {
+                    this.text = text
+                    textSize = 15f
+                    setTextColor(ContextCompat.getColor(context, R.color.chat_text))
+                    setBackgroundResource(R.drawable.chip_bg)
+                    setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (8 * dp).toInt(); gravity = android.view.Gravity.CENTER_HORIZONTAL }
+                    setOnClickListener { sendPrompt(text) }
+                    // Мягкое появление по очереди
+                    alpha = 0f; translationY = 12 * dp
+                    animate().alpha(1f).translationY(0f).setStartDelay(40L * i).setDuration(220).start()
+                })
+            }
         }
     }
 

@@ -194,6 +194,7 @@
                 android:visibility="gone">
 
                 <TextView
+                    android:id="@+id/emptyTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Привет! Чем помочь?"
@@ -202,10 +203,12 @@
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/emptySubtitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:layout_marginBottom="16dp"
+                    android:gravity="center"
                     android:text="Напиши или скажи. Можно начать с примера:"
                     android:textColor="@color/chat_text_dim"
                     android:textSize="14sp" />
