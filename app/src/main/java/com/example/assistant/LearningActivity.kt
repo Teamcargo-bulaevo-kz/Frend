@@ -254,6 +254,12 @@ class LearningActivity : KitActivity() {
             content.addView(label(if (weekApps.isEmpty()) "Пока ничего — нужен «Доступ к статистике использования» (Настройки → Разрешения)." else
                 "За неделю: " + weekApps.joinToString(", ") { "${it.first} ×${it.second}" }, 13.5f, dim = weekApps.isEmpty()))
 
+            val words = Synonyms.learned(applicationContext)
+            if (words.isNotEmpty()) {
+                section("Выученные слова", "Понял сам из переформулировок: эти слова теперь понимаю во всех командах. Удержи — забыть.")
+                words.entries.take(30).forEach { (w, t) -> row("🔤", "«$w» = «$t»", null, onLong = { Synonyms.forget(this@LearningActivity, w); rebuild() }) { toast("Удержи, чтобы забыть") } }
+            }
+
             section("Выводы из опыта", "Правила, которые я вывел сам. Цифра — голоса: подтвердилось — растёт, мешало — падает, до нуля — забываю. Нажми — «за»/«против», удержи — удалить.")
             if (rules.isEmpty()) content.addView(label("Пока нет — появятся после ночного обучения.", 13.5f, dim = true))
             rules.forEach { (t, v) ->

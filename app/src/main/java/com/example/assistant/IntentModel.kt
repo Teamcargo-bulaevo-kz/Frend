@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  * Обучение — это просто добавление примеров: предустановленные (assets/brain/intents.tsv), придуманные моделью Groq
  * и выученные из жизни. Весит килобайты, учится за миллисекунды, работает без интернета. Чистый Kotlin, есть тесты.
  */
-class IntentModel(examples: List<Pair<String, String>>) {
+class IntentModel(examples: List<Pair<String, String>>, private val synonyms: Map<String, String> = emptyMap()) {
 
     data class Match(val canonical: String, val score: Double, val margin: Double, val example: String)
 
@@ -23,9 +23,15 @@ class IntentModel(examples: List<Pair<String, String>>) {
     private val vectors: List<Vec>
     val size: Int get() = vectors.size
     val intents: Int
+    /** Все слова примеров — чтобы не выучить «синоним» к обычному слову. */
+    val vocabulary: Set<String>
+
+    /** Фраза нормальными словами (синонимы и разговорное). */
+    private fun prep(t: String) = if (synonyms.isEmpty()) t else Synonyms.rewrite(t, synonyms)
 
     init {
-        val docs = examples.map { (c, t) -> Triple(c, t, features(t)) }.filter { it.third.isNotEmpty() }
+        vocabulary = examples.flatMap { TextMatch.normalize(it.second).replace('ё', 'е').split(' ') }.filter { it.isNotEmpty() }.toSet()
+        val docs = examples.map { (c, t) -> Triple(c, t, features(prep(t))) }.filter { it.third.isNotEmpty() }
         val df = HashMap<String, Int>()
         docs.forEach { d -> d.third.keys.forEach { df[it] = (df[it] ?: 0) + 1 } }
         val n = docs.size.coerceAtLeast(1)
@@ -50,7 +56,7 @@ class IntentModel(examples: List<Pair<String, String>>) {
 
     /** Лучший пример каждой команды, по убыванию похожести. */
     fun rank(text: String): List<Match> {
-        val f = features(text)
+        val f = features(prep(text))
         if (f.isEmpty()) return emptyList()
         val q = f.mapValues { (k, tf) -> tf * (idf[k] ?: ln(vectors.size + 1.0)) }
         val qn = sqrt(q.values.sumOf { it * it }).coerceAtLeast(1e-9)

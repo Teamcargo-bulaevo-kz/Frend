@@ -192,7 +192,9 @@ object OfflineBrain {
             ScreenAgent.scripts(context).forEach { sc -> (sc.triggers + sc.name).filter { !it.contains('{') }.forEach { ex += ("scenario:" + sc.name) to it } }
         } catch (_: Exception) {}
         ex += learnedExamples
-        return IntentModel(ex).also { model = it }
+        // Синонимы и разговорные слова (встроенные и выученные) — понимание по смыслу, а не по точным словам
+        val syn = try { Synonyms.all(context) } catch (_: Exception) { emptyMap() }
+        return IntentModel(ex, syn).also { model = it }
     }
 
     /** Каноническая команда для фразы или null. relaxed — без интернета берём и менее уверенные совпадения. */

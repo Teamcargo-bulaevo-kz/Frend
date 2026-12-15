@@ -104,6 +104,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             if (System.currentTimeMillis() - g.at < CONFIRM_TTL_MS) {
                 if (Confirm.isYes(prompt)) {
                     Experience.confirmGuess(context, g.phrase, g.canonical, true)
+                    if (!g.canonical.contains(':')) try { Synonyms.learnPair(context, g.phrase, g.canonical) } catch (_: Exception) {}
                     OfflineBrain.addExample(context, g.canonical, g.phrase)
                     val r = resolveCanonical(g.canonical, g.phrase) ?: "Не получилось выполнить."
                     return "$r\n(Запомнил: «${g.phrase}» — это «${guessTitle(g.canonical, g.phrase)}».)"
@@ -224,6 +225,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             val prevAnswer = msgs.dropWhile { it !== prev }.drop(1).firstOrNull { it.role == "assistant" }?.text.orEmpty()
             if (!Decisions.rephraseWorthy(prevText, Lessons.looksFailed(prevAnswer), negativeBetween, prompt, route, failed,
                     System.currentTimeMillis() - prev.timestamp)) return null
+            // Отличается одним словом — выучить синоним: понималка поймёт это слово и в других командах
+            try { Synonyms.learnPair(context, prevText, prompt)?.let { (x, y) -> ListenLog.add(context, "учёба", "слово «$x» = «$y»") } } catch (_: Exception) {}
             if (Associations.match(context, prevText) != null) return null
             val a = Associations.add(context, prevText, "command", prompt.trim(), "сам: после неудачи ты сказал иначе — и получилось", auto = true)
             ListenLog.add(context, "учёба", "«$prevText» → «${prompt.trim()}» (переформулировка)")
