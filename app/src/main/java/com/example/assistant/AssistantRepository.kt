@@ -441,6 +441,16 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                     "\nСделать какую-то сам каждый день — «Обучение → Опыт»."
             }
             "weekly_report" -> withContext(Dispatchers.IO) { WeeklyReport.make(context) }
+            "power_eco", "power_normal", "power_max" -> withContext(Dispatchers.Main) {
+                PowerMode.set(context, when (key) { "power_eco" -> PowerMode.ECO; "power_max" -> PowerMode.MAX; else -> PowerMode.NORMAL })
+                "Включил режим «${PowerMode.title(PowerMode.chosen(context))}»: ${PowerMode.describe(PowerMode.chosen(context))}."
+            }
+            "power_status" -> PowerMode.status(context)
+            "process_now" -> withContext(Dispatchers.IO) {
+                val lines = Experience.sleep(context) + PhoneCapabilities.scan(context)
+                "Обработал опыт и память:\n" + lines.joinToString("\n") { "• $it" } + "\nПолная обработка с разбором ошибок — в разрешённое время (" +
+                    PowerMode.window(context).let { (f, t) -> "${PowerMode.hhmm(f)}–${PowerMode.hhmm(t)}" } + ")."
+            }
             "backup_now" -> withContext(Dispatchers.IO) {
                 val (f, what) = Backup.export(context)
                 "Сохранил всё выученное в файл «${f.name}» (${f.parentFile?.name}): $what. Восстановить: Настройки → Самообучение → «Восстановить из копии»."

@@ -99,6 +99,8 @@ class AssistantService : Service() {
             unlock = UnlockReceiver().also { registerReceiver(it, android.content.IntentFilter(Intent.ACTION_USER_PRESENT)) }
         } catch (_: Exception) {}
         try { monitor = ContextMonitor().also { it.register(this) } } catch (_: Exception) {}
+        // Окно для обработки опыта и режим питания (после обновления приложения будильник ставится заново)
+        try { PowerMode.schedule(this) } catch (_: Exception) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

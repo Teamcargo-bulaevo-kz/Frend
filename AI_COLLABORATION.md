@@ -487,3 +487,15 @@ This file is the persistent handoff point for every work session on this reposit
 - `SelfCheck` в `execute` (только route "model", не confirmed): важные инструменты, `familiar` по похожим эпизодам, `mentioned` по основе слова / плитке QuickSettings → `asks` + план.
 - Фичи: weekly_report, backup_now, context_now, situations_list (+ features.tsv). UI: «Опыт» (сейчас, отчёт, ситуации, действия), Настройки (5 переключателей, имя Wi-Fi, копия/восстановление).
 Тесты: `ContextAndSituationsTest`. На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: понимание по смыслу (1.62)
+- `Synonyms`: встроенный словарь `assets/brain/synonyms.tsv` (однозначные замены, тест на отсутствие дублей), `rewrite` (сначала словосочетания), `align` (ровно одно отличающееся слово, не однокоренное, не число, есть общее), `acceptable` (непонятое слово не из словаря примеров), выученное в синонимы.json, `learnPair` из `learnFromRephrase` и «да» на догадку.
+- `IntentModel(examples, synonyms)`: примеры и запрос переписываются до признаков; `vocabulary`. `OfflineBrain.model` передаёт `Synonyms.all`.
+Тесты: `MeaningTest` (сленг понимается, точность на примерах не падает). На телефоне НЕ проверялось.
+
+## 2026-12-15 — Claude: режимы энергопотребления и окно обработки опыта (1.63)
+Владелец: «нужны три степени энергопотребления/функциональности, а то телефон быстро разряжается. Пусть в отведённое/разрешённое время обрабатывает опыт, память и т. д.»
+- `PowerMode`: eco/normal/max, `effective` (normal при ≤20% без зарядки → eco, `power_auto_eco`), `allowWakeWord` (eco — только на зарядке), `scanMinutes` (0/20/10), `allowHeavy`/`allowProcessing` (eco — зарядка; normal — зарядка или ≥50%; max — ≥30%), окно `proc_from/proc_to` (минуты суток, через полночь), `schedule` (NightReceiver на начало окна, код 7317 — тот же, что раньше у ночного обучения), `onCharging`, `apply` (останавливает/запускает WakeWordService, настройка пользователя не меняется).
+- Встроено: `WakeWordService.start` (гейт), `MusicTagger.autoStart` (тяжёлое), `ContextMonitor` (скан по режиму, POWER/BATTERY_LOW/OKAY → apply/onCharging), `AssistantService.onCreate`/`BootReceiver` → `schedule`. `NightTrainer.autoRun`: только в окне и по режиму, сторож останавливает в конце окна или при падении заряда, `proc_last` (раз за окно); без «каждую ночь» — тихий `run(ui=false)`.
+- Фичи power_eco/normal/max/status, process_now; Настройки → «Энергопотребление».
+Тесты: `PowerModeTest`. На телефоне НЕ проверялось.

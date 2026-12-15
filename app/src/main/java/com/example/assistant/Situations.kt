@@ -137,9 +137,16 @@ class ContextMonitor : BroadcastReceiver() {
     @Volatile private var wifi: String? = null
     private lateinit var appCtx: Context
 
+    private var lastScan = 0L
+
+    /** Раз в 10 минут проверяю, пора ли смотреть приложения: по режиму питания раз в 10/20 минут или не смотреть вовсе. */
     private val tick = object : Runnable {
         override fun run() {
-            thread { try { ActionWatcher.scan(appCtx) } catch (_: Exception) {} }
+            val every = PowerMode.scanMinutes(PowerMode.current(appCtx))
+            if (every > 0 && System.currentTimeMillis() - lastScan >= every * 60_000L - 30_000L) {
+                lastScan = System.currentTimeMillis()
+                thread { try { ActionWatcher.scan(appCtx) } catch (_: Exception) {} }
+            }
             handler.postDelayed(this, 10 * 60_000L)
         }
     }
@@ -152,6 +159,7 @@ class ContextMonitor : BroadcastReceiver() {
             addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
             addAction(android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
+            addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_BATTERY_OKAY)
         }
         if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(this, f, Context.RECEIVER_NOT_EXPORTED) else c.registerReceiver(this, f)
         wifi = wifiName(appCtx)
@@ -185,8 +193,13 @@ class ContextMonitor : BroadcastReceiver() {
                 Situations.onEvent(app, (if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED) "bt_on:" else "bt_off:") + name.take(40))
             }
             Intent.ACTION_HEADSET_PLUG -> Situations.onEvent(app, if (intent.getIntExtra("state", 0) == 1) "hp_on" else "hp_off")
-            Intent.ACTION_POWER_CONNECTED -> Situations.onEvent(app, "charge_on")
-            Intent.ACTION_POWER_DISCONNECTED -> Situations.onEvent(app, "charge_off")
+            Intent.ACTION_POWER_CONNECTED -> {
+                Situations.onEvent(app, "charge_on")
+                Thread.sleep(2000) // статус зарядки обновляется не сразу
+                handler.post { PowerMode.apply(app); PowerMode.onCharging(app) }
+            }
+            Intent.ACTION_POWER_DISCONNECTED -> { Situations.onEvent(app, "charge_off"); Thread.sleep(2000); handler.post { PowerMode.apply(app) } }
+            Intent.ACTION_BATTERY_LOW, Intent.ACTION_BATTERY_OKAY -> handler.post { PowerMode.apply(app) }
             WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
                 Thread.sleep(1500) // имя сети появляется не сразу
                 ContextSense.invalidate()

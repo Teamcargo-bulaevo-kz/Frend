@@ -207,6 +207,30 @@ class SettingsActivity : AppCompatActivity() {
         }
         addSwitch("Инструкция «Доска и чертёж» для модели", "Выключи, если не нужны рисунки по шагам.", PromptStore.builtInEnabled(this, PromptStore.BOARD)) { PromptStore.setBuiltIn(this, PromptStore.BOARD, it) }
 
+        section("Энергопотребление", "Три режима, чтобы ассистент не сажал батарею, и время, когда ему можно перебирать опыт и память.")
+        addAction("🔋 Режим: ${PowerMode.title(PowerMode.chosen(this))}", PowerMode.describe(PowerMode.chosen(this))) {
+            val items = PowerMode.levels.map { "${PowerMode.title(it)} — ${PowerMode.describe(it)}" }.toTypedArray()
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Режим энергопотребления")
+                .setSingleChoiceItems(items, PowerMode.levels.indexOf(PowerMode.chosen(this))) { d, i ->
+                    PowerMode.set(this, PowerMode.levels[i]); d.dismiss(); recreate()
+                }.setNegativeButton("Отмена", null).show()
+        }
+        addSwitch("Экономить при низком заряде", "В «Обычном» режиме при заряде ниже 20% без зарядки сам работает как «Экономный»",
+            PowerMode.autoEco(this)) { prefs.edit().putBoolean("power_auto_eco", it).apply(); PowerMode.apply(this) }
+        addSwitch("Обрабатывать опыт в разрешённое время", "Сон: перебрать опыт и память, вывести правила, разобрать ошибки, дообучить понималку. Только в окне ниже и если режим питания позволяет (заряд)",
+            PowerMode.processingOn(this)) { PowerMode.setProcessing(this, it) }
+        val (wf, wt) = PowerMode.window(this)
+        addAction("🕒 Время обработки: ${PowerMode.hhmm(wf)}–${PowerMode.hhmm(wt)}", "Начинает в начале окна (или когда поставишь на зарядку внутри окна), в конце окна останавливается") {
+            android.app.TimePickerDialog(this, { _, h1, m1 ->
+                android.app.TimePickerDialog(this, { _, h2, m2 ->
+                    PowerMode.setWindow(this, h1 * 60 + m1, h2 * 60 + m2); recreate()
+                }, wt / 60, wt % 60, true).apply { setTitle("До") }.show()
+            }, wf / 60, wf % 60, true).apply { setTitle("С") }.show()
+        }
+        addAction("Что сейчас", "Режим, заряд и окно обработки") {
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Энергопотребление").setMessage(PowerMode.status(this)).setPositiveButton("OK", null).show()
+        }
+
         section("Самообучение", "Ассистент учится на своих ошибках: днём записывает, где не понял, где ты сказал «не то» или «ещё раз», какие задания на экране не вышли; ночью разбирает их через модель — новые фразы, сценарии и правила для себя, изучает приложения, проверяет и чинит сценарии. Ничего не отправляет, не звонит и не платит.")
         addAction("🎓 Обучение: задачи, ассоциации, мысли", "Поставить задачу «научись …», создать и править ассоциации, посмотреть ход мыслей") {
             startActivity(Intent(this, LearningActivity::class.java))
@@ -214,7 +238,7 @@ class SettingsActivity : AppCompatActivity() {
         addAction("🌙 Начать ночное обучение", "Перед сном: телефон на зарядке, экран открыт (сам не погаснет). Утром — отчёт в чате") {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_RUN, "начни ночное обучение"))
         }
-        addSwitch("Каждую ночь на зарядке", "В 3:17, если телефон заряжается: разбор ошибок, варианты, понималка (без экрана, если телефон заблокирован)", NightTrainer.auto(this)) {
+        addSwitch("Ночью учиться и на экране", "В окне обработки опыта (Энергопотребление), если телефон заряжается и экран не под паролем: ещё изучает приложения, проверяет и чинит сценарии. Утром — отчёт", NightTrainer.auto(this)) {
             NightTrainer.setAuto(this, it)
         }
         addSwitch("Учиться на переформулировках", "Не понял, а ты сказал иначе и получилось — сам запомнит связку (видно в «Обучение → Ассоциации», «не то» сразу её убирает)",

@@ -67,6 +67,9 @@ class WakeWordService : Service() {
                 .putBoolean(KEY_PAUSED, false)
                 .apply()
             if (value) start(context) else context.stopService(Intent(context, WakeWordService::class.java))
+            if (value && !PowerMode.wakeWordAllowed(context)) try {
+                Toast.makeText(context.applicationContext, "Экономный режим: слово активации слушает только на зарядке (Настройки → Энергопотребление)", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {}
         }
 
         /**
@@ -103,6 +106,8 @@ class WakeWordService : Service() {
         fun start(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (!enabled(context) || prefs.getBoolean(KEY_PAUSED, false) || !hasMicPermission(context)) return
+            // Экономный режим: слово активации слушает только на зарядке (кнопки и диалог работают всегда)
+            if (!PowerMode.wakeWordAllowed(context)) return
             startService(context, Intent(context, WakeWordService::class.java))
         }
 

@@ -113,6 +113,8 @@ object MusicTagger {
             val p = prefs(app)
             val now = System.currentTimeMillis()
             if (now - p.getLong(KEY_LAST_AUTO, 0L) < 10 * 60_000L) return@launch
+            // Разметка — тяжёлая работа: в экономном режиме только на зарядке, в обычном — на зарядке или от 50%
+            if (!PowerMode.heavyAllowed(app)) return@launch
             val blocked = now < p.getLong(KEY_BLOCKED_UNTIL, 0L)
             val music = MusicLibrary.index(app).allMusic()
             if (music.isEmpty()) return@launch

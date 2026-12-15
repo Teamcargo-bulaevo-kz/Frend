@@ -255,33 +255,42 @@ object NightTrainer {
 
     fun auto(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("night_auto", false)
 
-    /** Каждую ночь в 3:17 на зарядке (что можно без экрана; если экран не под паролем — и с экраном). */
+    /** Каждую ночь в окне для обработки опыта (Настройки → Энергопотребление): с экраном, если он не под паролем и телефон на зарядке. */
     fun setAuto(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("night_auto", on).apply()
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = PendingIntent.getBroadcast(context, 7317, Intent(context, NightReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        am.cancel(pi)
-        if (!on) return
-        val at = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 3); set(Calendar.MINUTE, 17); set(Calendar.SECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
-        }.timeInMillis
-        am.setInexactRepeating(AlarmManager.RTC_WAKEUP, at, AlarmManager.INTERVAL_DAY, pi)
+        PowerMode.schedule(context)
     }
 
-    /** Ночью по расписанию: только на зарядке. */
+    /**
+     * В разрешённое время: обработка опыта и памяти (без экрана), а при «каждую ночь на зарядке» — и учёба на экране.
+     * Не начинает вне окна и если режим питания не позволяет (заряд); в конце окна или при падении заряда — останавливается.
+     */
     fun autoRun(context: Context, done: () -> Unit) {
         val app = context.applicationContext
-        val bm = app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        if (!bm.isCharging || running) { done(); return }
+        val wanted = PowerMode.processingOn(app) || auto(app)
+        val (battery, charging) = PowerMode.battery(app)
+        if (running || !wanted || !PowerMode.inWindowNow(app) || PowerMode.doneThisWindow(app) ||
+            !PowerMode.allowProcessing(PowerMode.current(app), battery, charging)) { done(); return }
         scope.launch {
+            val (from, to) = PowerMode.window(app)
+            val guard = launch {
+                val end = System.currentTimeMillis() + PowerMode.minutesLeft(PowerMode.nowMinute(), from, to) * 60_000L
+                while (System.currentTimeMillis() < end) {
+                    kotlinx.coroutines.delay(60_000L)
+                    val (b, ch) = PowerMode.battery(app)
+                    if (!PowerMode.allowProcessing(PowerMode.current(app), b, ch)) break
+                }
+                ScreenAgent.stop()
+            }
             try {
                 val km = app.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                // Экран не под паролем — можно и с экраном (разбудим и снимем простую блокировку)
-                val ui = AssistantAccessibilityService.instance != null && !km.isKeyguardLocked
+                // С экраном — только если включено «каждую ночь на зарядке», телефон заряжается и экран не под паролем
+                val ui = auto(app) && charging && AssistantAccessibilityService.instance != null && !km.isKeyguardLocked
                 val report = if (ui) ScreenAgent.work(app, "🌙 Ночное обучение") { run(app, ui = true) } else run(app, ui = false)
-                deliver(app, report)
-            } catch (_: Exception) {} finally { done() }
+                PowerMode.markDone(app)
+                // Тихая обработка опыта — без сообщений (отчёт в Настройки → Самообучение); с экраном — утром отчёт
+                if (ui || auto(app)) deliver(app, report)
+            } catch (_: Exception) {} finally { guard.cancel(); done() }
         }
     }
 }
