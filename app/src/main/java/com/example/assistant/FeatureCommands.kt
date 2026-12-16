@@ -38,8 +38,6 @@ object FeatureCommands {
         "открой схемы алгоритмов" to "open_flows",
         "покажи свой опыт" to "open_experience",
         "открой домашний экран" to "open_home",
-        "домашний экран френд" to "open_home",
-        "рабочий стол френд" to "open_home",
         "мои привычки" to "habits_list",
         "перебери опыт" to "sleep_now",
         "отчет за неделю" to "weekly_report",
