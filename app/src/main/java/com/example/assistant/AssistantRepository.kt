@@ -39,6 +39,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         /** «Тоже включить блютуз?» — продолжение, которое меняет телефон: ждёт «да»/«нет». */
         class FollowPending(val text: String, val at: Long)
         @Volatile var pendingFollow: FollowPending? = null
+        /** Ответ на сообщение ждёт «да» (сказано голосом: распознавание могло ошибиться). */
+        @Volatile var pendingReply: Triple<Reply.Target, String, Long>? = null
 
         /** Идёт игра («Города», «Угадай мелодию»…): реплики уходят в неё. */
         @Volatile var game: Games.State? = null
@@ -61,6 +63,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
                 pendingGuess?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
                 pendingFollow?.let { System.currentTimeMillis() - it.at < 3 * 60_000L } ?: false ||
+                pendingReply?.let { System.currentTimeMillis() - it.third < CONFIRM_TTL_MS } ?: false ||
                 gameActive()
         const val CONFIRM_TTL_MS = 5 * 60_000L
     }
@@ -154,6 +157,15 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         try { playGame(prompt) } catch (_: Exception) { null }?.let { return it }
         // Книги: «почитай книгу», «стоп чтение», «о чём эта глава», вопросы по книге
         try { bookCommand(prompt) } catch (_: Exception) { null }?.let { return it }
+        // «Ответь Максиму …»: ответ на сообщение из уведомления
+        pendingReply?.let { (t, msg, at) ->
+            pendingReply = null
+            if (System.currentTimeMillis() - at < CONFIRM_TTL_MS) {
+                if (Confirm.isYes(prompt)) { because("reply", t.app); return sendReply(t, msg) }
+                if (Confirm.isNo(prompt)) return "Хорошо, не отправляю."
+            }
+        }
+        Reply.parse(prompt)?.let { req -> try { replyCommand(req, fromVoice) } catch (_: Exception) { null }?.let { return it } }
         // Заговорили голосом во время чтения книги: ставим книгу на паузу, чтобы ответ был слышен
         if (fromVoice && BookReadService.reading) BookReadService.pause(context)
         val now0 = System.currentTimeMillis()
@@ -343,6 +355,33 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         reply.effect?.let { GamePlayer.run(context, it) }
         return note + reply.text
     }
+
+    // ---------------------------------------------------------------- ответы на сообщения
+
+    private fun replyCommand(req: Reply.Req, fromVoice: Boolean): String? {
+        if (!NotificationReader.enabled(context)) {
+            PhoneActions.launch(context, android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            return "Чтобы отвечать на сообщения, нужен доступ к уведомлениям: открыл настройки."
+        }
+        val targets = NotificationReader.snapshot()
+            .filter { NotificationReader.canReply(it.key) && !AppCatalog.isSensitive(context, it.pkg, it.app) }
+            .map { Reply.Target(it.key, it.app, it.title, it.at) }
+        // Нет сообщений с кнопкой «Ответить» — фраза, скорее всего, не про это: пусть разберут остальные
+        if (targets.isEmpty()) return if (req.app != null || req.rest.split(' ').size <= 6) "Не вижу сообщений, на которые можно ответить из уведомлений." else null
+        because("reply")
+        val p = Reply.pick(req, targets) ?: return "Не вижу сообщений в этом приложении, на которые можно ответить."
+        val who = "${p.target.title.take(40)} (${p.target.app})"
+        if (p.message.isBlank()) return "Что ответить: $who? Скажи, например: «ответь ${p.target.title.substringAfterLast(": ").take(20)} буду через 10 минут»."
+        if (fromVoice) {
+            pendingReply = Triple(p.target, p.message, System.currentTimeMillis())
+            return "Ответить $who: «${p.message}»? Да или нет."
+        }
+        return sendReply(p.target, p.message)
+    }
+
+    private fun sendReply(t: Reply.Target, msg: String): String =
+        if (NotificationReader.reply(context, t.key, msg)) "Ответил ${t.title.take(40)} (${t.app}): «$msg»"
+        else "Не получилось ответить: уведомление уже убрано. Открой переписку или скажи «напиши ${t.title.take(20)} …»."
 
     // ---------------------------------------------------------------- книги
 

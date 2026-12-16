@@ -37,7 +37,31 @@ class NotificationReader : NotificationListenerService() {
             while (items.size > MAX) items.removeAt(items.size - 1)
         }
 
-        internal fun remove(key: String) = synchronized(items) { items.removeAll { it.key == key } }
+        internal fun remove(key: String) = synchronized(items) { items.removeAll { it.key == key }; replies.remove(key) }
+
+        /** Кнопки «Ответить» у уведомлений (ключ уведомления → действие с полем ввода). */
+        private val replies = HashMap<String, Notification.Action>()
+
+        fun canReply(key: String) = synchronized(items) { replies.containsKey(key) }
+
+        /** Ответить текстом через кнопку «Ответить» самого уведомления (как из шторки). */
+        fun reply(context: Context, key: String, text: String): Boolean {
+            val a = synchronized(items) { replies[key] } ?: return false
+            val inputs = a.remoteInputs ?: return false
+            return try {
+                val intent = android.content.Intent()
+                val b = android.os.Bundle()
+                inputs.forEach { b.putCharSequence(it.resultKey, text) }
+                android.app.RemoteInput.addResultsToIntent(inputs, intent, b)
+                a.actionIntent.send(context, 0, intent)
+                true
+            } catch (_: Exception) { false }
+        }
+
+        internal fun setReply(key: String, action: Notification.Action?) = synchronized(items) {
+            if (action == null) replies.remove(key) else replies[key] = action
+            while (replies.size > MAX) replies.keys.firstOrNull { k -> items.none { it.key == k } }?.let { replies.remove(it) } ?: break
+        }
     }
 
     override fun onListenerConnected() {
@@ -57,6 +81,7 @@ class NotificationReader : NotificationListenerService() {
         if (title.isBlank() && text.isBlank()) return
         val app = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(n.packageName, 0)).toString() } catch (e: Exception) { n.packageName }
         add(NoticeItem(n.key, app, n.packageName, title.take(120), text.take(400), n.postTime))
+        setReply(n.key, n.notification.actions?.firstOrNull { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true })
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

@@ -115,6 +115,32 @@
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги" />
         <activity android:name=".ReaderActivity" android:exported="false" android:label="Чтение" />
+        <!-- «Поделиться → Frend» и «Frend» в меню выделенного текста -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Frend"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@style/Theme.Assistant.Dialogish">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/*" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".HomeActivity"
             android:exported="true"

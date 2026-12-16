@@ -588,3 +588,10 @@ This file is the persistent handoff point for every work session on this reposit
 - HOME-фильтр на `activity-alias .HomeAlias`, выключенном по умолчанию; включается/выключается `setComponentEnabledSetting`, чтобы установка не меняла рабочий стол сама.
 - Привычка с главного: `ScheduledCommands.add(..., daily = true)`. Плитка в меню, команда `open_home`.
 Тесты: `HomeTest`. На телефоне НЕ проверялось.
+
+## 2026-12-16 — Claude: поделиться и ответы (1.75)
+- `ShareActivity` (прозрачная, `Theme.Assistant.Dialogish`): `ACTION_SEND`/`SEND_MULTIPLE` (text, application, image) и `ACTION_PROCESS_TEXT`; действия через `MainActivity.EXTRA_RUN`/`EXTRA_PREFILL`, `NoteActions.createNote`, `Speaker.speak`, `BookLibrary.addUri`, `DrawActivity.photoIntent`, копия в `SharedFolder.inbox()`.
+- `Reply` (чистый Kotlin): `parse` (с защитой от «ответь мне», «ответь на вопрос»), `nameMatches` (падежи через общий префикс ключа), `pick`.
+- `NotificationReader`: хранит действие «Ответить» (RemoteInput с freeform), `canReply`, `reply` через `RemoteInput.addResultsToIntent` и `actionIntent.send`.
+- `AssistantRepository.handle`: `pendingReply` (подтверждение голосом, учтено в `hasPendingConfirmation`), `replyCommand`, `sendReply`; защищённые приложения исключены.
+Тесты: `ReplyTest`. На телефоне НЕ проверялось.
