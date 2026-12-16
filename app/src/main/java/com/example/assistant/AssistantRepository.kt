@@ -786,6 +786,17 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 "Включил режим «${PowerMode.title(PowerMode.chosen(context))}»: ${PowerMode.describe(PowerMode.chosen(context))}."
             }
             "power_status" -> PowerMode.status(context)
+            "depth_deep", "depth_fast", "depth_normal" -> {
+                ModePicker.setDepth(context, when (key) { "depth_deep" -> Modes.DEEP; "depth_fast" -> Modes.FAST; else -> Modes.NORMAL })
+                val d = ModePicker.depth(context)
+                "Глубина ответа: «${Modes.depthTitle(d)}» — ${Modes.depthDescribe(d)}."
+            }
+            "modes_open" -> withContext(Dispatchers.Main) {
+                val i = android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_MODES, true)
+                PhoneActions.launch(context, i)
+                "Режимы сейчас: " + ModePicker.pill(context).removeSuffix(" ▾") + ". Открыл выбор."
+            }
             "open_draw" -> withContext(Dispatchers.Main) {
                 context.startActivity(DrawActivity.intent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 "Открыл холст: рисуй пальцем. «🤖 Что это?» — угадаю рисунок, «✍️ Распознай и реши» — прочитаю написанное и решу пример."
@@ -1094,8 +1105,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
         return when (val result = client.sendConversation(
             messages, tools,
-            effort = if (commandMode) "low" else "medium",
-            maxTokens = if (AssistantPrompt.wantsVisual(prompt)) 5000 else if (commandMode) 1024 else 2048
+            // Глубина ответа из быстрого выбора режимов (Быстро / Обычно / Глубоко)
+            effort = Modes.effort(ModePicker.depth(context), commandMode),
+            maxTokens = Modes.maxTokens(ModePicker.depth(context), commandMode, AssistantPrompt.wantsVisual(prompt))
         )) {
             is GroqResult.FinalText ->
                 if (Sanity.implausibleTemperature(result.text)) result.text + Sanity.WARNING else result.text

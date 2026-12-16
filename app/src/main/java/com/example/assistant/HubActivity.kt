@@ -24,70 +24,72 @@ class HubActivity : KitActivity() {
     private val prefs by lazy { getSharedPreferences("assistant_prefs", MODE_PRIVATE) }
 
     private fun groups(): List<Pair<String, List<Tile>>> = listOf(
-        "Помощник" to listOf(
-            Tile("📝", "Заметки и память", "запиши факт база знаний") { open(NotesActivity::class.java) },
-            Tile("📂", "Проводник", "файлы папки загрузки") { open(ExplorerActivity::class.java) },
-            Tile("🧠", "Промпт и навыки", "характер личность инструкция") { open(PromptSkillsActivity::class.java) },
-            Tile("⏰", "Запланировано", "напоминание будильник расписание позже") { scheduled() },
+        "Главное" to listOf(
+            Tile("⚡", "Режимы: ${Modes.powerShort(PowerMode.chosen(this))}", "питание энергия эконом максимум мозг офлайн онлайн глубина ответа быстро глубоко") { ModePicker.show(this) { rebuild() } },
             Tile("🗣", "Разговор голосом", "диалог микрофон") { WakeWordService.startDialog(this); finish() },
-            Tile("🧩", "Мини-приложения", "песочница игра калькулятор") { startActivity(Intent(this, SandboxActivity::class.java).putExtra(SandboxActivity.EXTRA_LIST, true)) }
-        ),
-        "Игры и характеры" to listOf(
-            Tile("🎵", "Угадай мелодию", "игра песня музыка") { run("угадай мелодию") },
-            Tile("❓", "Викторина", "игра вопросы") { prefill("Викторина про ") },
-            Tile("🏙", "Города", "игра") { run("давай сыграем в города") },
-            Tile("🧩", "Загадки", "игра") { run("загадай загадку") },
-            Tile("🎭", "Характеры", "пират кот дворецкий робот голос стиль") { run("какие есть характеры") }
-        ),
-        "Создавать" to listOf(
-            Tile("🎨", "Рисовать", "рисовалка холст кисть набросок") { startActivity(DrawActivity.intent(this)) },
+            Tile("📝", "Заметки и память", "запиши факт база знаний") { open(NotesActivity::class.java) },
+            Tile("⏰", "Запланировано", "напоминание будильник расписание позже") { scheduled() },
             Tile("📷", "Умная камера", "распознать прочитать перевести фото снимок") { startActivity(CameraActivity.intent(this)) },
-            Tile("🧑‍🏫", "Объясни на доске", "урок шаги") { prefill("Объясни на доске по шагам: ") },
-            Tile("📐", "Начерти чертёж", "размеры") { prefill("Начерти чертёж с размерами: ") },
-            Tile("📈", "График функции", "математика") { prefill("Построй на доске график функции y = ") },
-            Tile("🔺", "Задача по геометрии", "треугольник математика") { prefill("Реши задачу по геометрии с чертежом на доске: ") },
-            Tile("🔀", "Блок-схема", "алгоритм") { prefill("Покажи блок-схемой: ") },
-            Tile("🧭", "Карта мыслей", "идеи") { prefill("Сделай карту мыслей: ") },
-            Tile("📊", "Диаграмма", "проценты") { prefill("Покажи диаграммой: ") },
-            Tile("📋", "Таблица / сравнение", "сравни") { prefill("Сравни таблицей: ") },
-            Tile("🗺", "Схема / план", "план комнаты") { prefill("Нарисуй схему: ") }
+            Tile("📂", "Проводник", "файлы папки загрузки") { open(ExplorerActivity::class.java) }
         ),
         "Экран" to listOf(
             Tile("👁", "Что на экране", "посмотри") { finish(); ScreenQuick.ask(this, 900L) },
             Tile("Aあ", "Перевести экран", "перевод язык") { finish(); ScreenQuick.translate(this, 900L) },
             Tile("📡", "Живой экран", "следить") { ScreenQuick.toggleLive(this) },
-            Tile("🤖", if (ScreenAgent.mode(this)) "Управление: вкл" else "Управление экраном", "агент нажимать") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
-            Tile("🖐", "Сделай за меня", "нажми открой") { prefill("На экране ") },
-            Tile("📲", "Приложения и интеграции", "frend connect github") { open(AppsActivity::class.java) }
-        ),
-        "Обучение" to listOf(
-            Tile("🎓", "Задачи, ассоциации, мысли", "научись обучение") { open(LearningActivity::class.java) },
-            Tile("🌙", "Ночное обучение", "сон ночь") { run("начни ночное обучение") },
-            Tile("🔀", "Сценарии и схемы алгоритмов", "редактор шаги") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
-            Tile("⏺", "Записать показом", "запись сценария") { run("запиши сценарий") },
-            Tile("🧠", "Опыт и привычки", "награды эпизоды") { startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3)) },
-            Tile("📚", "Мои навыки", "умения") { run("мои навыки") },
-            Tile("🧾", "Что ты выучил", "выученное") { run("чему ты научился") }
+            Tile("🤖", if (ScreenAgent.mode(this)) "Управление экраном: вкл" else "Управление экраном", "агент нажимать") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
+            Tile("🖐", "Сделай за меня", "нажми открой") { prefill("На экране ") }
         ),
         "Телефон" to listOf(
             Tile("📱", "Сводка телефона", "состояние память батарея") { run("состояние телефона") },
             Tile("🔋", "Кто тратит заряд", "батарея аккумулятор") { run("какие приложения тратят заряд") },
             Tile("💾", "Что занимает место", "память хранилище") { run("что занимает место") },
             Tile("🗂", "Разложить загрузки", "сортировать файлы") { run("разложи загрузки по папкам") },
-            Tile("🔔", "Уведомления", "прочитай") { run("прочитай уведомления") },
-            Tile("🎛", "Переключатели", "вайфай блютуз фонарик") { prefill("Выключи ") }
+            Tile("🔔", "Уведомления", "прочитай ответь") { run("прочитай уведомления") },
+            Tile("🎛", "Переключатели", "вайфай блютуз фонарик") { prefill("Выключи ") },
+            Tile("📲", "Приложения и интеграции", "frend connect github") { open(AppsActivity::class.java) }
         ),
         "Музыка и книги" to listOf(
             Tile("🎵", "Плеер", "песни треки") { open(MusicActivity::class.java) },
-            Tile("📚", "Книги", "читать вслух fb2 epub txt библиотека") { open(BooksActivity::class.java) },
-            Tile("📖", "Продолжить книгу", "читать вслух дальше") { run("продолжи читать книгу") },
             Tile("🌊", "Моя волна", "рекомендации") { run("включи мою волну") },
-            Tile("✨", "Под настроение", "музыка") { prefill("Включи музыку под настроение: ") }
+            Tile("✨", "Под настроение", "музыка") { prefill("Включи музыку под настроение: ") },
+            Tile("📚", "Книги", "читать вслух fb2 epub txt библиотека") { open(BooksActivity::class.java) },
+            Tile("📖", "Продолжить книгу", "читать вслух дальше") { run("продолжи читать книгу") }
+        ),
+        "Рисовать и объяснять" to listOf(
+            Tile("🎨", "Рисовать", "рисовалка холст кисть набросок") { startActivity(DrawActivity.intent(this)) },
+            Tile("🐱", "Нарисуй картинку", "нарисуй кота рисунок") { prefill("Нарисуй ") },
+            Tile("🧑‍🏫", "Объясни на доске", "урок шаги") { prefill("Объясни на доске по шагам: ") },
+            Tile("📈", "График функции", "математика") { prefill("Построй на доске график функции y = ") },
+            Tile("🔺", "Задача по геометрии", "треугольник математика") { prefill("Реши задачу по геометрии с чертежом на доске: ") },
+            Tile("📐", "Начерти чертёж", "размеры") { prefill("Начерти чертёж с размерами: ") },
+            Tile("🔀", "Блок-схема", "алгоритм") { prefill("Покажи блок-схемой: ") },
+            Tile("🧭", "Карта мыслей", "идеи") { prefill("Сделай карту мыслей: ") },
+            Tile("📊", "Диаграмма", "проценты") { prefill("Покажи диаграммой: ") },
+            Tile("📋", "Таблица / сравнение", "сравни") { prefill("Сравни таблицей: ") },
+            Tile("🗺", "Схема / план", "план комнаты") { prefill("Нарисуй схему: ") }
+        ),
+        "Игры и характеры" to listOf(
+            Tile("🎶", "Угадай мелодию", "игра песня музыка") { run("угадай мелодию") },
+            Tile("❓", "Викторина", "игра вопросы") { prefill("Викторина про ") },
+            Tile("🏙", "Города", "игра") { run("давай сыграем в города") },
+            Tile("🧩", "Загадки", "игра") { run("загадай загадку") },
+            Tile("🎭", "Характеры", "пират кот дворецкий робот голос стиль") { run("какие есть характеры") },
+            Tile("🧮", "Мини-приложения", "песочница игра калькулятор") { startActivity(Intent(this, SandboxActivity::class.java).putExtra(SandboxActivity.EXTRA_LIST, true)) }
+        ),
+        "Навыки и обучение" to listOf(
+            Tile("🛠", "Мои навыки", "умения") { run("мои навыки") },
+            Tile("📜", "Промпт и навыки", "характер личность инструкция") { open(PromptSkillsActivity::class.java) },
+            Tile("🪄", "Сценарии и схемы алгоритмов", "редактор шаги") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
+            Tile("⏺", "Записать показом", "запись сценария") { run("запиши сценарий") },
+            Tile("🎓", "Задачи, ассоциации, мысли", "научись обучение") { open(LearningActivity::class.java) },
+            Tile("🔁", "Опыт и привычки", "награды эпизоды") { startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3)) },
+            Tile("🧾", "Что ты выучил", "выученное") { run("чему ты научился") },
+            Tile("🌙", "Ночное обучение", "сон ночь") { run("начни ночное обучение") }
         ),
         "Настройки" to listOf(
+            Tile("⚙️", "Все настройки", "параметры голос энергия разрешения") { open(SettingsActivity::class.java) },
             Tile("🏠", "Домашний экран Frend", "рабочий стол лаунчер вторая ос приложения") { open(HomeActivity::class.java) },
-            Tile("👋", "Жесты и виджет", "встряхнуть перевернуть экраном вниз виджет") { gestures() },
-            Tile("⚙️", "Настройки", "параметры голос энергия разрешения") { open(SettingsActivity::class.java) }
+            Tile("👋", "Жесты и виджет", "встряхнуть перевернуть экраном вниз виджет") { gestures() }
         )
     )
 
@@ -120,14 +122,18 @@ class HubActivity : KitActivity() {
             return
         }
         val recent = prefs.getString("hub_recent", "").orEmpty().split('\n').filter { it.isNotBlank() }
-        val byTitle = all.flatMap { it.second }.associateBy { it.title }
+        // Ключ без текущего значения («Режимы: Эконом» → «Режимы»), чтобы недавние не терялись при смене
+        val byTitle = all.flatMap { it.second }.associateBy { recentKey(it.title) }
         val recentTiles = recent.mapNotNull { byTitle[it] }.take(6)
         if (recentTiles.size >= 2) group("Недавние", recentTiles)
         all.forEach { (title, tiles) -> group(title, tiles) }
     }
 
+    private fun recentKey(title: String) = title.substringBefore(":").trim()
+
     private fun remember(t: Tile) {
-        val list = listOf(t.title) + prefs.getString("hub_recent", "").orEmpty().split('\n').filter { it.isNotBlank() && it != t.title }
+        val k = recentKey(t.title)
+        val list = listOf(k) + prefs.getString("hub_recent", "").orEmpty().split('\n').filter { it.isNotBlank() && it != k }
         prefs.edit().putString("hub_recent", list.take(9).joinToString("\n")).apply()
     }
 

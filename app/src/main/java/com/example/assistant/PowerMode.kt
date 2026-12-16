@@ -94,6 +94,8 @@ object PowerMode {
     fun set(c: Context, level: String) {
         prefs(c).edit().putString("power_mode", level.takeIf { it in levels } ?: NORMAL).apply()
         apply(c)
+        AssistantService.refresh(c)
+        try { android.service.quicksettings.TileService.requestListeningState(c, android.content.ComponentName(c, PowerTile::class.java)) } catch (_: Exception) {}
     }
 
     /** Применить режим: включить или придержать слово активации (настройка пользователя не меняется). */

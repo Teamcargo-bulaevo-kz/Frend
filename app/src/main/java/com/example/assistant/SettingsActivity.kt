@@ -131,6 +131,9 @@ class SettingsActivity : AppCompatActivity() {
 
         if (!prefs.contains("settings_open")) openSections += "Главное"
         section("Главное", "Самое нужное в одном месте: голос, управление экраном, сообщения по расписанию, наглядность, разрешения")
+        addAction(ModePicker.pill(this).removeSuffix(" ▾"), "Режимы: питание, мозг (онлайн или офлайн), глубина ответа. Нажми, чтобы сменить") {
+            ModePicker.show(this) { recreate() }
+        }
         addSwitch("Слово активации", "Слушать фразу-обращение в фоне", WakeWordService.enabled(this)) { enabled ->
             if (!enabled) WakeWordService.setEnabled(this, false)
             else if (WakeWordService.hasMicPermission(this)) WakeWordService.setEnabled(this, true)
@@ -208,6 +211,9 @@ class SettingsActivity : AppCompatActivity() {
         addSwitch("Инструкция «Доска и чертёж» для модели", "Выключи, если не нужны рисунки по шагам.", PromptStore.builtInEnabled(this, PromptStore.BOARD)) { PromptStore.setBuiltIn(this, PromptStore.BOARD, it) }
 
         section("Энергопотребление", "Три режима, чтобы ассистент не сажал батарею, и время, когда ему можно перебирать опыт и память.")
+        addAction("⚡ Быстрый выбор режимов", "Питание, мозг и глубина ответа на одной панели. Она же открывается кнопкой под полем ввода в чате и плиткой «Режим Frend» в шторке") {
+            ModePicker.show(this) { recreate() }
+        }
         addAction("🔋 Режим: ${PowerMode.title(PowerMode.chosen(this))}", PowerMode.describe(PowerMode.chosen(this))) {
             val items = PowerMode.levels.map { "${PowerMode.title(it)} — ${PowerMode.describe(it)}" }.toTypedArray()
             androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Режим энергопотребления")
@@ -230,6 +236,10 @@ class SettingsActivity : AppCompatActivity() {
         addAction("Что сейчас", "Режим, заряд и окно обработки") {
             androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Энергопотребление").setMessage(PowerMode.status(this)).setPositiveButton("OK", null).show()
         }
+
+        section("Глубина ответов", "Как долго модель думает над ответом в разговоре. Команды («включи вайфай») всегда выполняются быстро. Голосом: «думай глубже», «отвечай быстрее».")
+        addChoice("Глубина", Modes.depths.map { "${Modes.depthTitle(it)}: ${Modes.depthDescribe(it)}" }.toTypedArray(), ModePicker.depth(this),
+            Modes.depths.toTypedArray()) { ModePicker.setDepth(this, it) }
 
         section("Самообучение", "Ассистент учится на своих ошибках: днём записывает, где не понял, где ты сказал «не то» или «ещё раз», какие задания на экране не вышли; ночью разбирает их через модель — новые фразы, сценарии и правила для себя, изучает приложения, проверяет и чинит сценарии. Ничего не отправляет, не звонит и не платит.")
         addAction("🎓 Обучение: задачи, ассоциации, мысли", "Поставить задачу «научись …», создать и править ассоциации, посмотреть ход мыслей") {
@@ -598,6 +608,8 @@ class SettingsActivity : AppCompatActivity() {
             AlertDialogBridge.showPrivacy(this)
         }
 
+        arrangeSections()
+
         val note = TextView(this).apply {
             text = "Настройки сохраняются автоматически. Переключатели управляют соответствующими функциями; разрешения Android по-прежнему настраиваются отдельно."
             textSize = 13f
@@ -683,6 +695,30 @@ class SettingsActivity : AppCompatActivity() {
         sectionViews += SectionRef(headCard, body, title, "$title $subtitle")
     }
 
+    /** Подписи групп и их разделы: при поиске подпись прячется, если в группе ничего не нашлось. */
+    private val groupCaptions = ArrayList<Pair<View, List<SectionRef>>>()
+
+    /** Разложить разделы по группам (SettingsGroups): сначала главное, потом режимы, голос, умения, обучение, вид. */
+    private fun arrangeSections() {
+        val byTitle = sectionViews.associateBy { it.title }
+        sectionViews.forEach { sections.removeView(it.head); sections.removeView(it.body) }
+        var at = 1  // после поля поиска
+        for ((group, titles) in SettingsGroups.arrange(sectionViews.map { it.title })) {
+            val refs = titles.mapNotNull { byTitle[it] }
+            if (group.isNotEmpty()) {
+                val cap = TextView(this).apply {
+                    text = group.uppercase(); textSize = 12.5f; letterSpacing = 0.06f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(ContextCompat.getColor(context, R.color.chat_accent))
+                    setPadding(dp(6), dp(18), dp(6), dp(2))
+                }
+                sections.addView(cap, at++)
+                groupCaptions += cap to refs
+            }
+            refs.forEach { r -> sections.addView(r.head, at++); sections.addView(r.body, at++) }
+        }
+    }
+
     private class SectionRef(val head: View, val body: LinearLayout, val title: String, val text: String)
     private val sectionViews = ArrayList<SectionRef>()
 
@@ -715,6 +751,7 @@ class SettingsActivity : AppCompatActivity() {
             head.visibility = if (any) View.VISIBLE else View.GONE
             body.visibility = if (any) View.VISIBLE else View.GONE
         }
+        groupCaptions.forEach { (cap, refs) -> cap.visibility = if (refs.any { it.head.visibility == View.VISIBLE }) View.VISIBLE else View.GONE }
     }
 
 

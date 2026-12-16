@@ -324,6 +324,7 @@ class HomeActivity : AppCompatActivity() {
         listOf<Pair<String, () -> Unit>>(
             "💬 Чат" to { openChat() },
             "☰ Меню" to { startActivity(Intent(this, HubActivity::class.java)) },
+            "⚡ ${Modes.powerShort(PowerMode.chosen(this))}" to { ModePicker.show(this) { refreshHome() } },
             "📚 Книги" to { startActivity(Intent(this, BooksActivity::class.java)) },
             "📷 Камера" to { startActivity(Intent(this, CameraActivity::class.java)) },
             "🎨 Рисовать" to { startActivity(DrawActivity.intent(this)) },

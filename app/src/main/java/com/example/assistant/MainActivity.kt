@@ -243,6 +243,10 @@ class MainActivity : AppCompatActivity() {
             drawer.closeDrawers()
             startActivity(Intent(this, HubActivity::class.java))
         }
+        findViewById<TextView>(R.id.modesDrawer).setOnClickListener {
+            drawer.closeDrawers()
+            ModePicker.show(this) { refreshModePill() }
+        }
         findViewById<Button>(R.id.newChatDrawerButton).setOnClickListener { startNewChat() }
 
         chatsListView.setOnItemClickListener { _, _, position, _ ->
@@ -292,6 +296,8 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_PREFILL = "prefill"
         /** Из меню, заметок и навыков: сразу выполнить команду. */
         const val EXTRA_RUN = "run_command"
+        /** Открыть панель режимов (питание, мозг, глубина). */
+        const val EXTRA_MODES = "open_modes"
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -311,6 +317,10 @@ class MainActivity : AppCompatActivity() {
             if (::input.isInitialized) { input.setText(text); input.setSelection(text.length); input.requestFocus()
                 (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input, 0) }
         }
+        if (intent.getBooleanExtra(EXTRA_MODES, false)) {
+            intent.removeExtra(EXTRA_MODES)
+            window.decorView.post { ModePicker.show(this) { refreshModePill() } }
+        }
         intent.getStringExtra(EXTRA_RUN)?.let { cmd ->
             intent.removeExtra(EXTRA_RUN)
             if (::input.isInitialized && cmd.isNotBlank()) input.post { sendPrompt(cmd) }
@@ -326,6 +336,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         visible = true
         buildQuickBar()
+        refreshModePill()
         handleExtras(intent)
         if (!::input.isInitialized) return
         val prefs = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
@@ -680,6 +691,13 @@ class MainActivity : AppCompatActivity() {
         }
         bar.addView(dialogChip, 0)
         bar.addView(chip("⏰  Запланировано") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) })
+    }
+
+    /** Кнопка режимов под полем ввода: питание, мозг, глубина ответа. Нажатие — панель выбора снизу. */
+    private fun refreshModePill() {
+        val pill = findViewById<TextView>(R.id.modePill) ?: return
+        pill.text = ModePicker.pill(this)
+        pill.setOnClickListener { ModePicker.show(this) { pill.text = ModePicker.pill(this) } }
     }
 
     private fun dialogLabel() = if (WakeWordService.stickyDialog(this)) "🎙  Диалог: вкл" else "🎙  Диалог"

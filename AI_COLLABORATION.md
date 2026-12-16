@@ -602,3 +602,12 @@ This file is the persistent handoff point for every work session on this reposit
 - `AiDraw` (чистый): `subject` (исключает схемы, графики, доску, задания с «:»), `PROMPT`, `parse` ответа модели в `DrawModel.Doc`, встроенные картинки. `DrawActivity.EXTRA_DOC` (временный JSON, после открытия удаляется), `AssistantRepository.drawPicture` перед `FeatureCommands`.
 - Исправлен тест предобучения: у команды домашнего экрана одна каноническая фраза, остальные в `features.tsv`.
 Тесты: `GestureModelTest`, `AiDrawTest`. На телефоне НЕ проверялось.
+
+## 2026-12-16 — Claude: быстрый выбор режимов и порядок (1.77)
+- `Modes` (чистый Kotlin): глубина ответа FAST/NORMAL/DEEP, `effort` и `maxTokens` для модели (команды всегда low, на DEEP medium), подписи мозга и питания, `pill`. Вызов модели в `AssistantRepository` берёт effort и maxTokens отсюда.
+- `ModePicker`: глубина в prefs `assistant_prefs` (`answer_depth`), `BottomSheetDialog` с карточками (питание через `PowerMode.set`, `power_auto_eco`, `OfflineBrain.setMode`, глубина). Точки входа: `R.id.modePill` под вводом, `R.id.modesDrawer`, `MainActivity.EXTRA_MODES`, плитка меню, чип домашнего экрана, настройки, команда `modes_open`.
+- `PowerTile` (QS-плитка, цикл режимов), `PowerMode.set` обновляет уведомление (`AssistantService.refresh`) и плитку (`requestListeningState`).
+- Команды `depth_deep`, `depth_fast`, `depth_normal`, `modes_open` с каноническими фразами в `features.tsv`.
+- `SettingsGroups` (чистый): порядок групп разделов; `SettingsActivity.arrangeSections` переставляет готовые разделы под подписи групп, `filter` прячет пустые подписи. Неизвестный раздел попадает в «Другое», тест не даёт этому случиться.
+- `HubActivity`: новые группы, ключ «Недавних» без значения после двоеточия.
+Тесты: `ModesTest`. На телефоне НЕ проверялось.

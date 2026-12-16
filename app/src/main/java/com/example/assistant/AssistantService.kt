@@ -47,6 +47,12 @@ class AssistantService : Service() {
             manager.notify(NOTIFICATION_ID, build(context))
         }
 
+        /** Перерисовать уведомление (сменился режим питания). */
+        fun refresh(context: Context) {
+            if (!running) return
+            try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, build(context)) } catch (_: Exception) {}
+        }
+
         private fun activity(context: Context, code: Int, target: Class<*>): PendingIntent =
             PendingIntent.getActivity(
                 context, code, Intent(context, target),
@@ -69,7 +75,7 @@ class AssistantService : Service() {
 
             return Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("Ассистент")
+                .setContentTitle("Ассистент · ${try { Modes.powerShort(PowerMode.current(context)) } catch (_: Exception) { "" }}")
                 .setContentText(lastText.substringAfter('\n').lineSequence().first())
                 .setStyle(Notification.BigTextStyle().bigText(lastText))
                 .setContentIntent(chat)
