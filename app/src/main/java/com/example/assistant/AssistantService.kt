@@ -101,6 +101,8 @@ class AssistantService : Service() {
         try { monitor = ContextMonitor().also { it.register(this) } } catch (_: Exception) {}
         // Окно для обработки опыта и режим питания (после обновления приложения будильник ставится заново)
         try { PowerMode.schedule(this) } catch (_: Exception) {}
+        // Жесты телефоном (встряхнуть, экраном вниз), если включены
+        try { Gestures.attach(this) } catch (_: Exception) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -136,6 +138,7 @@ class AssistantService : Service() {
         unlock = null
         monitor?.unregister(this)
         monitor = null
+        Gestures.detach()
         super.onDestroy()
     }
 }

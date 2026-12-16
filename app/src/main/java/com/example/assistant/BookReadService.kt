@@ -142,6 +142,7 @@ class BookReadService : Service() {
         abandonFocus()
         reading = false; active = false; bookId = ""; pos = null; sleepAt = 0
         notifyListener()
+        FrendWidget.refresh(this)
         super.onDestroy()
     }
 
@@ -271,6 +272,7 @@ class BookReadService : Service() {
 
     private fun refresh() {
         notifyListener()
+        FrendWidget.refresh(this)
         try { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, build()) } catch (_: Exception) {}
     }
 

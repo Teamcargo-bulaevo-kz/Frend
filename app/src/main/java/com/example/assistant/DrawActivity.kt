@@ -108,6 +108,19 @@ class DrawActivity : AppCompatActivity() {
             newDrawing()
             photo?.let { setPhotoFile(File(it)) }
         }
+        // Готовый рисунок от Frend («нарисуй кота»): новый документ, прошлый уходит в «Мои рисунки»
+        val ready = intent.getStringExtra(EXTRA_DOC)
+        if (savedInstanceState == null && ready != null) board.post {
+            val d = try { DrawModel.fromJson(File(ready).readText()) } catch (_: Exception) { null }
+            if (d != null) {
+                newDrawing()
+                doc = d
+                if (DrawModel.lightBackground(d.bg) && color == Color.WHITE) color = Color.BLACK
+                board.view = DrawModel.fit(d.items, board.width.toFloat(), board.height.toFloat(), board.width * 0.06f)
+                updateControls(); refresh()
+            }
+            try { File(ready).delete() } catch (_: Exception) {}
+        }
     }
 
     override fun onPause() {
@@ -760,6 +773,8 @@ class DrawActivity : AppCompatActivity() {
             "{\"t\":\"poly\",\"pts\":[x,y,…]}. Сохрани расположение и подписи наброска, выровняй, сделай ровные линии и аккуратные подписи."
 
         const val EXTRA_PHOTO = "photo"
+        /** Путь к JSON готового рисунка (временный файл, удаляется после открытия). */
+        const val EXTRA_DOC = "doc"
 
         fun intent(context: Context) = Intent(context, DrawActivity::class.java)
 

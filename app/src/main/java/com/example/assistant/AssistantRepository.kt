@@ -356,6 +356,21 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         return note + reply.text
     }
 
+    // ---------------------------------------------------------------- рисунок на холсте
+
+    /** null — не берёмся (без интернета и нет встроенной картинки): пусть ответит остальная цепочка. */
+    private suspend fun drawPicture(subject: String): String? {
+        val fromModel = askModel(AiDraw.PROMPT, "Нарисуй: $subject", 3000)?.let { AiDraw.parse(it) }
+        val doc = fromModel ?: AiDraw.builtin(subject)
+            ?: return if (modelOnline()) null else "Без интернета умею рисовать: ${AiDraw.builtinNames}. С интернетом нарисую что угодно."
+        val f = java.io.File(context.cacheDir, "ai_draw_${System.currentTimeMillis()}.json")
+        withContext(Dispatchers.IO) { f.writeText(DrawModel.toJson(doc)) }
+        val i = android.content.Intent(context, DrawActivity::class.java).putExtra(DrawActivity.EXTRA_DOC, f.absolutePath)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!PhoneActions.launch(context, i)) return "Не получилось открыть рисовалку."
+        return "Нарисовал «$subject» в рисовалке" + (if (fromModel == null) " (встроенная картинка)" else "") + ". Можно дорисовать, раскрасить и сохранить."
+    }
+
     // ---------------------------------------------------------------- ответы на сообщения
 
     private fun replyCommand(req: Reply.Req, fromVoice: Boolean): String? {
@@ -569,6 +584,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 Personas.Command.List -> Personas.listText()
             }
         }
+        // «Нарисуй кота»: рисунок штрихами на холсте рисовалки
+        AiDraw.subject(prompt)?.let { subj -> drawPicture(subj)?.let { because("draw", subj); return it } }
         // Команды новых функций: режим управления, запись, экраны приложения, уточнения
         FeatureCommands.parse(prompt)?.let { because("feature", it); return runFeature(it) }
         // Живой график формулы и картинка по запросу — без модели

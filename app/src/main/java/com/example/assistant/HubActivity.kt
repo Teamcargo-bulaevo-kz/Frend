@@ -86,6 +86,7 @@ class HubActivity : KitActivity() {
         ),
         "Настройки" to listOf(
             Tile("🏠", "Домашний экран Frend", "рабочий стол лаунчер вторая ос приложения") { open(HomeActivity::class.java) },
+            Tile("👋", "Жесты и виджет", "встряхнуть перевернуть экраном вниз виджет") { gestures() },
             Tile("⚙️", "Настройки", "параметры голос энергия разрешения") { open(SettingsActivity::class.java) }
         )
     )
@@ -166,6 +167,21 @@ class HubActivity : KitActivity() {
     private fun run(command: String) { startActivity(chat().putExtra(MainActivity.EXTRA_RUN, command)); finish() }
 
     /** Вставить начало просьбы в поле ввода чата. */
+    /** Жесты телефоном и подсказка про виджет. */
+    private fun gestures() {
+        val names = arrayOf("Встряхнуть: Frend слушает команду (при включённом экране)", "Экраном вниз: тишина (пауза музыки и книги, Frend замолкает)")
+        val checked = booleanArrayOf(Gestures.shakeOn(this), Gestures.flipOn(this))
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Жесты")
+            .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Сохранить") { _, _ -> Gestures.set(this, checked[0], checked[1]) }
+            .setNeutralButton("Про виджет") { _, _ ->
+                androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Виджет Frend")
+                    .setMessage("Долгое нажатие на пустое место рабочего стола → «Виджеты» → Frend. Кнопки: сказать, чат, продолжить книгу (пауза), Моя волна. Верхняя строка: что играет или читается.")
+                    .setPositiveButton("ОК", null).show()
+            }
+            .setNegativeButton("Отмена", null).show()
+    }
+
     private fun prefill(text: String) { startActivity(chat().putExtra(MainActivity.EXTRA_PREFILL, text)); finish() }
 
     /** Запланированные действия: список с отменой и добавление вручную. */

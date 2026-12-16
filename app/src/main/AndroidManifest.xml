@@ -23,6 +23,7 @@
     <!-- Встроенный музыкальный плеер -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -258,6 +259,18 @@
         </receiver>
 
         <!-- Слово «Джарвис»: включается переключателем в меню чатов -->
+        <receiver
+            android:name=".FrendWidget"
+            android:exported="false"
+            android:label="Frend">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_frend_info" />
+        </receiver>
+
         <service
             android:name=".BookReadService"
             android:exported="false"

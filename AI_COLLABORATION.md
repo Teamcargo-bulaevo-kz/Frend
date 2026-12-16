@@ -595,3 +595,10 @@ This file is the persistent handoff point for every work session on this reposit
 - `NotificationReader`: хранит действие «Ответить» (RemoteInput с freeform), `canReply`, `reply` через `RemoteInput.addResultsToIntent` и `actionIntent.send`.
 - `AssistantRepository.handle`: `pendingReply` (подтверждение голосом, учтено в `hasPendingConfirmation`), `replyCommand`, `sendReply`; защищённые приложения исключены.
 Тесты: `ReplyTest`. На телефоне НЕ проверялось.
+
+## 2026-12-16 — Claude: виджет, жесты, рисунок (1.76)
+- `FrendWidget` (AppWidgetProvider, `res/layout/widget_frend.xml`, `res/xml/widget_frend_info.xml`): кнопки через PendingIntent (активности и свои broadcast-действия BOOK/WAVE), `refresh` вызывается из `BookReadService`.
+- `GestureModel` (чистый: `Shake` пики ускорения сверх g в окне, `Flip` Z < -8 дольше 900 мс) и `Gestures` (датчик в `AssistantService`, prefs `gestures`, плитка в меню). Встряхивание только при включённом экране.
+- `AiDraw` (чистый): `subject` (исключает схемы, графики, доску, задания с «:»), `PROMPT`, `parse` ответа модели в `DrawModel.Doc`, встроенные картинки. `DrawActivity.EXTRA_DOC` (временный JSON, после открытия удаляется), `AssistantRepository.drawPicture` перед `FeatureCommands`.
+- Исправлен тест предобучения: у команды домашнего экрана одна каноническая фраза, остальные в `features.tsv`.
+Тесты: `GestureModelTest`, `AiDrawTest`. На телефоне НЕ проверялось.
