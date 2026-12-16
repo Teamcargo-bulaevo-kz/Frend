@@ -567,3 +567,9 @@ This file is the persistent handoff point for every work session on this reposit
 - `AssistantRepository.playGame/startGame` в начале `handle`; `game` в companion; `hasPendingConfirmation` учитывает игру (голосовой режим слушает без слова активации).
 - `Personas`: 10 характеров, `parse`, `systemNote` (через `PromptStore.systemAddition`), тон и скорость голоса (`Speaker.refreshSettings`).
 Тесты: `GamesTest` (JVM-стенд). На телефоне НЕ проверялось.
+
+## 2026-12-16 — Claude: голос (1.72)
+- `Prosody` (чистый Kotlin): `yo` (словарь однозначных «ё»-форм + правило «всё» перед словами из `VSYO_NEXT` и в конце фразы), `stress` (U+0301 по словарю), `tidy` (сокращения, единицы, тире и скобки в паузы, десятичная запятая), `prepare`. Границы слов через `(?<![\p{L}])`: `\b` в Java не видит кириллицу.
+- `Speaker.speak` пропускает текст через `Prosody.prepare` только для синтезатора (`currentText` прежний, по нему отсеивается эхо); настройки `voice_natural`, `voice_stress`, `voice_pitch`; `currentVoice()`.
+- `MainActivity.showVoiceSettings` переписан: ползунки, переключатели, RadioGroup голосов.
+Тесты: `ProsodyTest`. На телефоне НЕ проверялось.

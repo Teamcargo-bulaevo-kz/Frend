@@ -796,40 +796,55 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Окно выбора голоса и скорости озвучки. */
+    /** Голос: скорость и тон ползунками, естественная речь (ё, паузы, сокращения), ударения, пересказ, выбор голоса. */
     private fun showVoiceSettings() {
         Speaker.voices(applicationContext) { voices ->
             runOnUiThread {
-                val rates = floatArrayOf(0.8f, 0.95f, 1.1f, 1.3f)
-                val rateNames = arrayOf("Медленно", "Спокойно", "Быстрее", "Быстро")
-                var rateIndex = rates.indexOfFirst { kotlin.math.abs(it - Speaker.rate(this)) < 0.03f }.let { if (it < 0) 1 else it }
-                var brief = Speaker.brief(this)
-                fun briefLabel() = if (brief) "Длинные ответы: пересказывать кратко (нажми, чтобы сменить)" else "Длинные ответы: читать полностью (нажми, чтобы сменить)"
-                val labels = (listOf("Скорость: ${rateNames[rateIndex]} (нажми, чтобы сменить)", briefLabel()) + voices.map { it.label } +
-                    listOf("Проверить голос")).toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("Голос озвучки")
-                    .setItems(labels) { dialog, which ->
-                        when {
-                            which == 0 -> {
-                                rateIndex = (rateIndex + 1) % rates.size
-                                Speaker.setRate(applicationContext, rates[rateIndex])
-                                Toast.makeText(this, "Скорость: ${rateNames[rateIndex]}", Toast.LENGTH_SHORT).show()
-                                Speaker.sample(applicationContext)
-                            }
-                            which == 1 -> {
-                                brief = !brief
-                                Speaker.setBrief(applicationContext, brief)
-                                Toast.makeText(this, if (brief) "Длинные ответы пересказываю кратко" else "Длинные ответы читаю полностью", Toast.LENGTH_SHORT).show()
-                            }
-                            which == labels.size - 1 -> Speaker.sample(applicationContext)
-                            else -> {
-                                Speaker.setVoice(applicationContext, voices[which - 2].name)
-                                Speaker.sample(applicationContext)
-                            }
-                        }
-                        dialog.dismiss()
+                val d = resources.displayMetrics.density
+                fun px(v: Int) = (v * d).toInt()
+                val box = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(px(20), px(8), px(20), 0) }
+                fun caption(t: String) = TextView(this).apply { text = t; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.chat_text)); setPadding(0, px(10), 0, 0) }
+                fun hint(t: String) = TextView(this).apply { text = t; textSize = 12.5f; setTextColor(ContextCompat.getColor(context, R.color.chat_text_dim)) }
+                fun slider(min: Float, max: Float, value: Float, onStop: (Float) -> Unit) = android.widget.SeekBar(this).apply {
+                    this.max = 100; progress = (((value - min) / (max - min)) * 100).toInt().coerceIn(0, 100)
+                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {}
+                        override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { onStop(min + (max - min) * progress / 100f) }
+                    })
+                }
+                fun switch(t: String, on: Boolean, change: (Boolean) -> Unit) = com.google.android.material.switchmaterial.SwitchMaterial(this).apply {
+                    text = t; isChecked = on; textSize = 14f; setTextColor(ContextCompat.getColor(context, R.color.chat_text))
+                    setOnCheckedChangeListener { _, v -> change(v) }
+                }
+                box.addView(caption("Скорость"))
+                box.addView(slider(0.6f, 1.5f, Speaker.rate(this)) { Speaker.setRate(applicationContext, it); Speaker.sample(applicationContext) })
+                box.addView(caption("Тон: ниже ← → выше"))
+                box.addView(slider(0.7f, 1.4f, Speaker.pitch(this)) { Speaker.setPitch(applicationContext, it); Speaker.sample(applicationContext) })
+                box.addView(switch("Естественная речь", Speaker.natural(this)) { Speaker.setNatural(applicationContext, it) })
+                box.addView(hint("Буква «ё» («ещё», «всё готово»), сокращения («т. е.», «руб.», «км/ч») и паузы по смыслу"))
+                box.addView(switch("Ставить ударения", Speaker.stressMarks(this)) { Speaker.setStressMarks(applicationContext, it) })
+                box.addView(hint("«звони́т», «включи́т», «догово́р». Если голос читает странно, выключи"))
+                box.addView(switch("Длинные ответы пересказывать кратко", Speaker.brief(this)) { Speaker.setBrief(applicationContext, it) })
+                if (voices.isNotEmpty()) {
+                    box.addView(caption("Голос (лучшие сверху)"))
+                    val group = android.widget.RadioGroup(this)
+                    val current = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
+                    voices.forEachIndexed { i, v ->
+                        group.addView(android.widget.RadioButton(this).apply {
+                            id = 7000 + i; text = if (i == 0) "${v.label} · лучший" else v.label; textSize = 14f
+                            setTextColor(ContextCompat.getColor(context, R.color.chat_text))
+                        })
                     }
-                    .setNegativeButton("Закрыть", null)
+                    Speaker.currentVoice()?.let { name -> voices.indexOfFirst { it.name == name }.takeIf { it >= 0 }?.let { group.check(7000 + it) } }
+                    group.setOnCheckedChangeListener { _, id -> voices.getOrNull(id - 7000)?.let { Speaker.setVoice(applicationContext, it.name); Speaker.sample(applicationContext) } }
+                    box.addView(group)
+                    box.addView(hint("Онлайн-голоса звучат живее, но нужен интернет. Ещё голоса: Настройки Android → Синтез речи → Google → Установить голосовые данные"))
+                }
+                AlertDialog.Builder(this).setTitle("Голос озвучки")
+                    .setView(android.widget.ScrollView(this).apply { addView(box) })
+                    .setPositiveButton("Готово", null)
+                    .setNeutralButton("Проверить") { _, _ -> Speaker.sample(applicationContext) }
                     .show()
             }
         }

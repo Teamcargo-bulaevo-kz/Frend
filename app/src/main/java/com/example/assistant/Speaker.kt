@@ -71,6 +71,9 @@ object Speaker {
         synchronized(this) { tts?.setSpeechRate(value * Personas.rate(context)) }
     }
 
+    /** Имя выбранного голоса (то, что сейчас стоит у синтезатора). */
+    fun currentVoice(): String? = try { tts?.voice?.name } catch (_: Exception) { null }
+
     private fun savedVoice(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_VOICE, null)
 
@@ -135,12 +138,24 @@ object Speaker {
         emptyList()
     }
 
+    /** Естественная речь: «ё», сокращения, паузы (по умолчанию включено). */
+    fun natural(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("voice_natural", true)
+    fun setNatural(context: Context, on: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("voice_natural", on).apply()
+
+    /** Знаки ударения для синтезатора (если какой-то голос читает их странно — выключить). */
+    fun stressMarks(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("voice_stress", true)
+    fun setStressMarks(context: Context, on: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("voice_stress", on).apply()
+
+    /** Тон голоса 0,7–1,4 (1 — как у синтезатора). */
+    fun pitch(context: Context): Float = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("voice_pitch", 1f)
+    fun setPitch(context: Context, v: Float) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat("voice_pitch", v.coerceIn(0.7f, 1.4f)).apply(); refreshSettings(context) }
+
     /** Перечитать тон и скорость (сменился характер или настройки голоса). */
     fun refreshSettings(context: Context) { synchronized(this) { tts?.let { applySettings(context.applicationContext, it) } } }
 
     private fun applySettings(context: Context, engine: TextToSpeech) {
         engine.setSpeechRate(rate(context) * Personas.rate(context))
-        engine.setPitch(Personas.pitch(context))
+        engine.setPitch(pitch(context) * Personas.pitch(context))
         val voices = russianVoices(engine)
         val chosen = voices.firstOrNull { it.name == savedVoice(context) } ?: voices.firstOrNull()
         if (chosen != null) try { engine.setVoice(chosen) } catch (e: Exception) { /* оставим голос по умолчанию */ }
@@ -171,12 +186,14 @@ object Speaker {
         currentText = spoken
         expectedMs = estimateMs(spoken, rate(context))
         markStart()
-        ensure(context) { if (it.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), "assistant") == TextToSpeech.ERROR) markEnd() }
+        // «ё», ударения, сокращения и паузы — только для синтезатора (currentText остаётся как есть: по нему отсеивается эхо)
+        val voiced = if (natural(context)) try { Prosody.prepare(spoken, stressMarks(context)) } catch (_: Exception) { spoken } else spoken
+        ensure(context) { if (it.speak(voiced, TextToSpeech.QUEUE_FLUSH, Bundle(), "assistant") == TextToSpeech.ERROR) markEnd() }
     }
 
     /** Короткая проверка голоса в настройках. */
     fun sample(context: Context) {
-        val spoken = "Здравствуйте! Так звучит мой голос."
+        val spoken = Prosody.prepare("Здравствуйте! Так звучит мой голос. Всё готово: ещё могу звонить, включать музыку и читать книги, т. е. помогать весь день.", stressMarks(context))
         ensure(context) { it.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), "assistant") }
     }
 
