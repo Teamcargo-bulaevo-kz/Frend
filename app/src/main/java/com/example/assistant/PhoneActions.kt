@@ -239,7 +239,10 @@ object PhoneActions {
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setClassName(bestPackage, bestActivity)
-        return if (launch(context, intent)) "Открываю «$bestLabel»" else "Не получилось открыть «$bestLabel»"
+        if (!launch(context, intent)) return "Не получилось открыть «$bestLabel»"
+        // Домашний экран учится и на голосовых «открой …»
+        try { HomeActivity.record(context, android.content.ComponentName(bestPackage, bestActivity).flattenToShortString()) } catch (_: Exception) {}
+        return "Открываю «$bestLabel»"
     }
 
     fun openFiles(context: Context): String {

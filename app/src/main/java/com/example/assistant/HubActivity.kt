@@ -85,6 +85,7 @@ class HubActivity : KitActivity() {
             Tile("✨", "Под настроение", "музыка") { prefill("Включи музыку под настроение: ") }
         ),
         "Настройки" to listOf(
+            Tile("🏠", "Домашний экран Frend", "рабочий стол лаунчер вторая ос приложения") { open(HomeActivity::class.java) },
             Tile("⚙️", "Настройки", "параметры голос энергия разрешения") { open(SettingsActivity::class.java) }
         )
     )

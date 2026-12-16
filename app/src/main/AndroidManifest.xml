@@ -115,6 +115,27 @@
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги" />
         <activity android:name=".ReaderActivity" android:exported="false" android:label="Чтение" />
+        <activity
+            android:name=".HomeActivity"
+            android:exported="true"
+            android:label="Frend"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.Assistant.Home"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+        <!-- Домашний экран включается только по кнопке «Сделать домашним» (по умолчанию выключен) -->
+        <activity-alias
+            android:name=".HomeAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".NotesActivity" android:exported="false" android:label="Заметки и память" />
         <activity android:name=".ExplorerActivity" android:exported="false" android:label="Проводник" />
         <activity android:name=".PromptSkillsActivity" android:exported="false" android:label="Промпт и навыки" />

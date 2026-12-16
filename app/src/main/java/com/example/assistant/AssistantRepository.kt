@@ -717,6 +717,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         }
         return when (key) {
             "open_experience" -> open(LearningActivity::class.java, "опыт") { it.putExtra("tab", 3) }
+            "open_home" -> open(HomeActivity::class.java, "домашний экран Frend")
             "habits_list" -> {
                 val h = withContext(Dispatchers.IO) { Experience.habits(Experience.episodes(context), System.currentTimeMillis()) }
                 if (h.isEmpty()) "Привычек пока не вижу: нужно хотя бы 4 дня одинаковых просьб примерно в одно время."

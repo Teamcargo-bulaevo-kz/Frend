@@ -581,3 +581,10 @@ This file is the persistent handoff point for every work session on this reposit
 - `ReaderActivity` (RecyclerView абзацев, темы, оглавление, поиск, подсветка), `BooksActivity` (KitActivity).
 - `AssistantRepository.handle`: `bookCommand` сразу после игр; голосовая команда во время чтения ставит книгу на паузу. Плитки «Книги» и «Продолжить книгу» в меню.
 Тесты: `BooksTest`. На телефоне НЕ проверялось.
+
+## 2026-12-16 — Claude: домашний экран (1.74)
+- `Home` (чистый Kotlin): журнал запусков (JSON, до 3000), `rank` (свежесть с полураспадом, близость времени суток ~90 мин, тип дня), `frequent`, `match` (точно, начало, начало слова, ключ «на слух» `TextMatch.key`), `search` (приложения + книги + `SETTINGS`, «Спросить Frend»), `greeting`.
+- `HomeActivity`: тема `Theme.Assistant.Home` (обои), поиск, «Сейчас пригодится», карточки, ящик приложений (RecyclerView сетка), закреплённые и скрытые в prefs `home`. Журнал `files/home_launches.json`; `PhoneActions.openByLabel` тоже пишет в него.
+- HOME-фильтр на `activity-alias .HomeAlias`, выключенном по умолчанию; включается/выключается `setComponentEnabledSetting`, чтобы установка не меняла рабочий стол сама.
+- Привычка с главного: `ScheduledCommands.add(..., daily = true)`. Плитка в меню, команда `open_home`.
+Тесты: `HomeTest`. На телефоне НЕ проверялось.
