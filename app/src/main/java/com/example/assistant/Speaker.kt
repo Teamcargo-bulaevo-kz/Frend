@@ -150,6 +150,9 @@ object Speaker {
     fun pitch(context: Context): Float = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("voice_pitch", 1f)
     fun setPitch(context: Context, v: Float) { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat("voice_pitch", v.coerceIn(0.7f, 1.4f)).apply(); refreshSettings(context) }
 
+    /** Те же голос, скорость и тон для другого синтезатора (чтение книг). */
+    fun applyTo(context: Context, engine: TextToSpeech) = try { applySettings(context.applicationContext, engine) } catch (_: Exception) {}
+
     /** Перечитать тон и скорость (сменился характер или настройки голоса). */
     fun refreshSettings(context: Context) { synchronized(this) { tts?.let { applySettings(context.applicationContext, it) } } }
 

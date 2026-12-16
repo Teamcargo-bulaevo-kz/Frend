@@ -152,6 +152,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         metaValid = false
         // Игра: ответ уходит в неё («хватит» — выйти)
         try { playGame(prompt) } catch (_: Exception) { null }?.let { return it }
+        // Книги: «почитай книгу», «стоп чтение», «о чём эта глава», вопросы по книге
+        try { bookCommand(prompt) } catch (_: Exception) { null }?.let { return it }
+        // Заговорили голосом во время чтения книги: ставим книгу на паузу, чтобы ответ был слышен
+        if (fromVoice && BookReadService.reading) BookReadService.pause(context)
         val now0 = System.currentTimeMillis()
         // Продолжение разговора: «выключи» после «включи вайфай», «нет, папе» после «позвони маме»
         val follow = if (followOn()) try { FollowUp.resolve(prompt, dialogTurns(prompt), now0) } catch (_: Exception) { null } else null
@@ -338,6 +342,123 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         game = state?.takeIf { !reply.over }
         reply.effect?.let { GamePlayer.run(context, it) }
         return note + reply.text
+    }
+
+    // ---------------------------------------------------------------- книги
+
+    private fun modelOnline() = OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank()
+
+    private suspend fun askModel(system: String, user: String, maxTokens: Int): String? = if (!modelOnline()) null else try {
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", system))
+            .put(JSONObject().put("role", "user").put("content", user))
+        (client.sendConversation(messages, null, effort = "low", maxTokens = maxTokens) as? GroqResult.FinalText)?.text?.trim()?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) { null }
+
+    private suspend fun bookCommand(prompt: String): String? {
+        val cmd = Books.parse(prompt, BookReadService.reading) ?: return null
+        because("feature", "books")
+        val noBooks = "В библиотеке пока нет книг. Открой «Меню → Книги» и добавь файл (txt, fb2, epub) или найди книги на телефоне."
+        val current = (if (BookReadService.active) BookLibrary.entry(context, BookReadService.bookId) else null) ?: BookLibrary.last(context)
+        suspend fun loaded(e: BookLibrary.Entry) = withContext(Dispatchers.IO) { BookLibrary.load(context, e.id) }
+        fun posOf(e: BookLibrary.Entry) = if (BookReadService.active && BookReadService.bookId == e.id) BookReadService.pos ?: BookLibrary.pos(e) else BookLibrary.pos(e)
+        fun chapterName(b: Books.Book, c: Int) = b.chapters.getOrNull(c)?.title?.takeIf { it.isNotBlank() }?.let { "«${it.take(60)}»" } ?: "${c + 1}"
+        fun openScreen(c: Class<*>, extra: (android.content.Intent) -> Unit = {}): Boolean {
+            val i = android.content.Intent(context, c).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            extra(i)
+            return PhoneActions.launch(context, i)
+        }
+        return when (cmd) {
+            Books.Cmd.List -> {
+                val list = BookLibrary.list(context)
+                openScreen(BooksActivity::class.java)
+                if (list.isEmpty()) noBooks else "Твои книги (${list.size}):\n" + list.take(10).joinToString("\n") { "• ${it.label}" } +
+                    (if (list.size > 10) "\n…и ещё ${list.size - 10}" else "") + "\nСкажи «открой книгу …» или «почитай книгу …»."
+            }
+            Books.Cmd.Resume -> {
+                val e = current ?: return noBooks
+                val b = loaded(e) ?: return "Не получилось открыть «${e.title}»."
+                if (BookReadService.active && BookReadService.bookId == e.id) BookReadService.resume(context) else BookReadService.start(context, e.id)
+                val p = Books.clamp(b, posOf(e))
+                "Читаю «${e.title}», глава ${chapterName(b, p.chapter)}. Остановить: «стоп чтение»."
+            }
+            Books.Cmd.Stop -> {
+                if (!BookReadService.active) "Сейчас ничего не читаю."
+                else { BookReadService.stop(context); "Остановил. Место запомнил, продолжить: «продолжи читать»." }
+            }
+            Books.Cmd.Where -> {
+                val e = current ?: return noBooks
+                val b = loaded(e) ?: return "Не получилось открыть «${e.title}»."
+                if (e.openedAt == 0L && !(BookReadService.active && BookReadService.bookId == e.id)) return "«${e.title}» ещё не начата."
+                val p = Books.clamp(b, posOf(e))
+                val start = b.chapters.getOrNull(p.chapter)?.paragraphs?.getOrNull(p.paragraph)?.take(140).orEmpty()
+                "«${e.title}»: глава ${chapterName(b, p.chapter)} из ${b.chapters.size}, прочитано ${Books.progress(b, p)}%." +
+                    (if (start.isNotBlank()) "\nМесто: «$start…»" else "")
+            }
+            Books.Cmd.Summary -> {
+                val e = current ?: return noBooks
+                val b = loaded(e) ?: return "Не получилось открыть «${e.title}»."
+                val p = Books.clamp(b, posOf(e))
+                val ch = b.chapters.getOrNull(p.chapter) ?: return "Не нашёл главу."
+                // Пересказываем прочитанное до текущего места (дальше не забегаем, чтобы не раскрыть сюжет)
+                val upTo = if (p.paragraph >= 3) ch.copy(paragraphs = ch.paragraphs.take(p.paragraph + 1)) else ch
+                val text = upTo.paragraphs.joinToString("\n").take(14_000)
+                val model = askModel("Кратко перескажи по-русски отрывок книги в 4-7 предложениях: кто, что произошло, чем закончилось. Не выдумывай того, чего нет в тексте. Без вступлений.",
+                    "Книга «${b.title}», глава ${ch.title}.\n\n$text", 700)
+                "Глава ${chapterName(b, p.chapter)}" + (if (upTo !== ch) " (до места, где ты остановился)" else "") + ":\n" +
+                    (model ?: (Books.summary(upTo, 5) + "\n(Пересказ без интернета: главные предложения главы.)"))
+            }
+            Books.Cmd.NextChapter, Books.Cmd.PrevChapter -> {
+                val e = current ?: return noBooks
+                val b = loaded(e) ?: return "Не получилось открыть «${e.title}»."
+                val p = Books.clamp(b, posOf(e))
+                val c = p.chapter + if (cmd == Books.Cmd.NextChapter) 1 else -1
+                if (c !in b.chapters.indices) return if (c < 0) "Это первая глава." else "Это последняя глава."
+                BookReadService.start(context, e.id, Books.Pos(c, 0))
+                "Глава ${chapterName(b, c)}."
+            }
+            is Books.Cmd.Timer -> {
+                val e = current ?: return noBooks
+                val m = cmd.minutes.coerceIn(1, 240)
+                BookReadService.setTimer(m)
+                if (!(BookReadService.active && BookReadService.bookId == e.id)) BookReadService.start(context, e.id)
+                else if (!BookReadService.reading) BookReadService.resume(context)
+                "Почитаю «${e.title}» $m мин, потом остановлюсь на конце абзаца."
+            }
+            is Books.Cmd.Find -> {
+                val e = current ?: return noBooks
+                val b = loaded(e) ?: return "Не получилось открыть «${e.title}»."
+                val hits = withContext(Dispatchers.Default) { Books.search(b, cmd.query, 30) }
+                if (hits.isEmpty()) "В «${e.title}» не нашёл «${cmd.query}»."
+                else "«${cmd.query}» в «${e.title}»: ${hits.size}${if (hits.size >= 30) "+" else ""} мест.\n" +
+                    hits.take(5).joinToString("\n") { "• глава ${chapterName(b, it.pos.chapter)}: ${it.snippet}" } +
+                    "\nВсе места: в книге кнопка 🔍."
+            }
+            is Books.Cmd.Ask -> {
+                val e = current ?: return noBooks
+                val b = loaded(e) ?: return "Не получилось открыть «${e.title}»."
+                val hits = withContext(Dispatchers.Default) { Books.relevant(b, cmd.question, 6) }
+                if (hits.isEmpty()) return "В «${e.title}» не нашёл ничего про это. Спроси другими словами."
+                val passages = hits.joinToString("\n\n") { "[глава ${it.pos.chapter + 1}] ${it.snippet}" }
+                val model = askModel("Ответь на вопрос по книге, опираясь ТОЛЬКО на отрывки ниже. Коротко, по-русски, 2-5 предложений. Укажи главу. Если в отрывках ответа нет, так и скажи.",
+                    "Книга «${b.title}»${if (b.author.isNotBlank()) ", ${b.author}" else ""}.\nВопрос: ${cmd.question}\n\nОтрывки:\n$passages", 600)
+                model ?: ("Нашёл в «${e.title}» подходящие места:\n" + hits.take(3).joinToString("\n") { "• глава ${chapterName(b, it.pos.chapter)}: ${it.snippet.take(300)}" } +
+                    "\n(Без интернета отвечаю цитатами.)")
+            }
+            is Books.Cmd.Open -> {
+                val list = BookLibrary.list(context)
+                if (list.isEmpty()) return noBooks
+                val e = Books.find(list, cmd.query) { it.label }
+                    ?: return "Не нашёл книгу «${cmd.query}». Есть: " + list.take(6).joinToString(", ") { "«${it.title}»" } + "."
+                if (TextMatch.normalize(prompt).startsWith("открой")) {
+                    openScreen(ReaderActivity::class.java) { it.putExtra(ReaderActivity.EXTRA_ID, e.id) }
+                    "Открываю «${e.title}». Читать вслух: кнопка ▶ или «продолжи читать»."
+                } else {
+                    BookReadService.start(context, e.id)
+                    "Читаю «${e.title}»" + (if (e.openedAt > 0) " с места, где ты остановился." else " с начала.")
+                }
+            }
+        }
     }
 
     /**

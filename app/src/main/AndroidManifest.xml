@@ -113,6 +113,8 @@
         <activity android:name=".ScenarioEditorActivity" android:exported="false" android:label="Редактор сценария" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".AppsActivity" android:exported="false" android:label="Приложения" />
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />
+        <activity android:name=".BooksActivity" android:exported="false" android:label="Книги" />
+        <activity android:name=".ReaderActivity" android:exported="false" android:label="Чтение" />
         <activity android:name=".NotesActivity" android:exported="false" android:label="Заметки и память" />
         <activity android:name=".ExplorerActivity" android:exported="false" android:label="Проводник" />
         <activity android:name=".PromptSkillsActivity" android:exported="false" android:label="Промпт и навыки" />
@@ -209,6 +211,11 @@
         </receiver>
 
         <!-- Слово «Джарвис»: включается переключателем в меню чатов -->
+        <service
+            android:name=".BookReadService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <service
             android:name=".WakeWordService"
             android:exported="false"

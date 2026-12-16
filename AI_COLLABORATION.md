@@ -573,3 +573,11 @@ This file is the persistent handoff point for every work session on this reposit
 - `Speaker.speak` пропускает текст через `Prosody.prepare` только для синтезатора (`currentText` прежний, по нему отсеивается эхо); настройки `voice_natural`, `voice_stress`, `voice_pitch`; `currentVoice()`.
 - `MainActivity.showVoiceSettings` переписан: ползунки, переключатели, RadioGroup голосов.
 Тесты: `ProsodyTest`. На телефоне НЕ проверялось.
+
+## 2026-12-16 — Claude: книги (1.73)
+- `Books` (чистый Kotlin): `decode` (BOM, заявленная кодировка, строгий UTF-8, иначе cp1251), `parseTxt`/`parseFb2`/`parseEpub`/`htmlChapter`, JSON, позиция (`progress`, `next`, `clamp`), `search`, `relevant` (idf), `summary` (извлечение предложений), `find`, команды `Cmd` и `parse(text, reading)`.
+- `BookLibrary`: files/books/index.json и <id>.json, кэш одной книги, `add`/`addUri`/`addFile` (лимит 60 МБ, защита от OOM), `scan`, `remove` (только копия).
+- `BookReadService` (foreground mediaPlayback): свой TextToSpeech через `Speaker.applyTo`, абзацы через `Prosody.prepare`, куски до 3500 знаков, ждёт конца речи ассистента, аудиофокус, таймер `sleepAt`, место после каждого абзаца, `listener` для экрана.
+- `ReaderActivity` (RecyclerView абзацев, темы, оглавление, поиск, подсветка), `BooksActivity` (KitActivity).
+- `AssistantRepository.handle`: `bookCommand` сразу после игр; голосовая команда во время чтения ставит книгу на паузу. Плитки «Книги» и «Продолжить книгу» в меню.
+Тесты: `BooksTest`. На телефоне НЕ проверялось.
