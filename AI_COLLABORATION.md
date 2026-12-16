@@ -559,3 +559,11 @@ This file is the persistent handoff point for every work session on this reposit
 - `DrawActivity`: цвета панелей из `chat_*` (cText, cDim, cCard, cBg, cSel), `attachBaseContext` с `AppSettings.wrap`; то же у `CameraActivity`.
 - `KitActivity`: плавное появление содержимого.
 Тесты: `WelcomeTest` (JVM-стенд, вместе с AuditTest, ChatUxTest, DrawModelTest, FollowUpTest). На телефоне НЕ проверялось.
+
+## 2026-12-16 — Claude: игры и характеры (1.71)
+Владелец: «давай плюшки», затем «голос с ударениями, книги, самообучение, навыки, вторая ОС» (план 1.72 голос, 1.73 книги, 1.74 навыки).
+- `Games` (чистый Kotlin): MENU/MELODY/QUIZ/CITIES/RIDDLE, `parseStart`, `choice`, `start`, `answer`, `sounds` (сравнение «на слух» через `TextMatch.key`), базы CITIES/RIDDLES/QUIZ, `parseQuiz` для вопросов от модели.
+- `GamePlayer`: отдельный MediaPlayer для отрывков, ждёт конца речи, пауза основного плеера.
+- `AssistantRepository.playGame/startGame` в начале `handle`; `game` в companion; `hasPendingConfirmation` учитывает игру (голосовой режим слушает без слова активации).
+- `Personas`: 10 характеров, `parse`, `systemNote` (через `PromptStore.systemAddition`), тон и скорость голоса (`Speaker.refreshSettings`).
+Тесты: `GamesTest` (JVM-стенд). На телефоне НЕ проверялось.

@@ -112,7 +112,7 @@ object PromptStore {
 
     /** Что добавить к системным сообщениям для этой просьбы; null — нечего. */
     fun systemAddition(context: Context, prompt: String): String? =
-        listOfNotNull(compose(custom(context), instructions(context), prompt), selfRulesText(context)).joinToString("\n").ifBlank { null }
+        listOfNotNull(compose(custom(context), instructions(context), prompt), selfRulesText(context), Personas.systemNote(context)).joinToString("\n").ifBlank { null }
 
     // ---------------------------------------------------------------- чистая логика (тесты)
 

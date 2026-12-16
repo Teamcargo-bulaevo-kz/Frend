@@ -40,6 +40,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         class FollowPending(val text: String, val at: Long)
         @Volatile var pendingFollow: FollowPending? = null
 
+        /** Идёт игра («Города», «Угадай мелодию»…): реплики уходят в неё. */
+        @Volatile var game: Games.State? = null
+        fun gameActive(): Boolean = game?.let { System.currentTimeMillis() - it.lastAt < Games.IDLE_MS } ?: false
+
         /** Последние шаги разговора (как понято и что сделано): для «выключи», «ему», «и блютуз тоже». */
         private val turns = ArrayList<FollowUp.Turn>()
         private var turnsChat = ""
@@ -56,7 +60,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         fun hasPendingConfirmation(): Boolean =
             pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
                 pendingGuess?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
-                pendingFollow?.let { System.currentTimeMillis() - it.at < 3 * 60_000L } ?: false
+                pendingFollow?.let { System.currentTimeMillis() - it.at < 3 * 60_000L } ?: false ||
+                gameActive()
         const val CONFIRM_TTL_MS = 5 * 60_000L
     }
 
@@ -145,6 +150,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     suspend fun handle(prompt: String, fromVoice: Boolean = false): String {
         currentPrompt = prompt
         metaValid = false
+        // Игра: ответ уходит в неё («хватит» — выйти)
+        try { playGame(prompt) } catch (_: Exception) { null }?.let { return it }
         val now0 = System.currentTimeMillis()
         // Продолжение разговора: «выключи» после «включи вайфай», «нет, папе» после «позвони маме»
         val follow = if (followOn()) try { FollowUp.resolve(prompt, dialogTurns(prompt), now0) } catch (_: Exception) { null } else null
@@ -290,6 +297,49 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         return answer
     }
 
+    // ---------------------------------------------------------------- игры
+
+    private suspend fun playGame(prompt: String): String? {
+        if (game != null && !gameActive()) { game = null; GamePlayer.stop() }
+        val active = game ?: return Games.parseStart(prompt)?.let { startGame(it) }
+        because("game", active.kind.title)
+        if (active.kind == Games.Kind.MENU) {
+            game = null
+            if (Games.isExit(prompt)) return Games.finish(active)
+            return Games.choice(prompt)?.let { startGame(it) }
+        }
+        // Другая игра посреди этой — переключаемся
+        Games.parseStart(prompt)?.takeIf { it.kind != Games.Kind.MENU && it.kind != active.kind }?.let { GamePlayer.stop(); return startGame(it) }
+        val r = Games.answer(active, prompt)
+        if (r.over) game = null
+        r.effect?.let { GamePlayer.run(context, it) }
+        return r.text
+    }
+
+    private suspend fun startGame(start: Games.Start): String {
+        because("game", start.kind.title)
+        val songs = if (start.kind == Games.Kind.MELODY) withContext(Dispatchers.IO) {
+            try { MusicLibrary.index(context).tracks.map { Games.Song(it.id, it.title, it.artist, it.durationMs) } } catch (_: Exception) { emptyList() }
+        } else emptyList()
+        var quiz: List<Games.Q>? = null
+        var note = ""
+        if (start.kind == Games.Kind.QUIZ && start.topic.isNotBlank()) {
+            quiz = if (OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank()) try {
+                val messages = JSONArray()
+                    .put(JSONObject().put("role", "system").put("content",
+                        "Составь викторину из 5 вопросов по-русски на тему пользователя. Только проверенные факты, средняя сложность, у каждого вопроса 4 коротких варианта и один верный. " +
+                            "Ответь ТОЛЬКО JSON-массивом: [{\"q\":\"вопрос\",\"o\":[\"вариант\",\"вариант\",\"вариант\",\"вариант\"],\"a\":номер_верного_с_нуля}]"))
+                    .put(JSONObject().put("role", "user").put("content", start.topic))
+                (client.sendConversation(messages, null, effort = "low", maxTokens = 1500) as? GroqResult.FinalText)?.let { Games.parseQuiz(it.text) }
+            } catch (_: Exception) { null } else null
+            if (quiz.isNullOrEmpty()) note = "Вопросы про «${start.topic}» сейчас не составить (нужен интернет), играем в общую викторину.\n"
+        }
+        val (state, reply) = Games.start(start.kind, songs, quiz)
+        game = state?.takeIf { !reply.over }
+        reply.effect?.let { GamePlayer.run(context, it) }
+        return note + reply.text
+    }
+
     /**
      * Прошлая просьба не удалась (или ты сказал «не то»), а эта, сказанная иначе, сработала — запоминаем связку
      * «старые слова → новые». Возвращает id новой ассоциации (чтобы «не то» сразу после её убрало).
@@ -349,6 +399,15 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 ScreenAgent.skipWait(); return "Дальше"
             }
             if (t in setOf("стоп", "хватит", "остановись", "прекрати", "хватит листать", "стоп лента")) { ScreenAgent.stop(); return "Остановил." }
+        }
+        // Характер: «говори как пират», «будь котом», «говори нормально»
+        Personas.parse(prompt)?.let { c ->
+            because("feature", "persona")
+            return when (c) {
+                is Personas.Command.Switch -> { Personas.set(context, c.persona); c.persona.hello + "\n(Характер «${c.persona.title}». Вернуть обычный: «говори нормально».)" }
+                Personas.Command.Reset -> { Personas.set(context, null); "Хорошо, говорю как обычно." }
+                Personas.Command.List -> Personas.listText()
+            }
         }
         // Команды новых функций: режим управления, запись, экраны приложения, уточнения
         FeatureCommands.parse(prompt)?.let { because("feature", it); return runFeature(it) }

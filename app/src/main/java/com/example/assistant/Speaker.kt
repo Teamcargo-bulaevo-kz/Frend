@@ -68,7 +68,7 @@ object Speaker {
 
     fun setRate(context: Context, value: Float) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat(KEY_RATE, value).apply()
-        synchronized(this) { tts?.setSpeechRate(value) }
+        synchronized(this) { tts?.setSpeechRate(value * Personas.rate(context)) }
     }
 
     private fun savedVoice(context: Context): String? =
@@ -135,9 +135,12 @@ object Speaker {
         emptyList()
     }
 
+    /** Перечитать тон и скорость (сменился характер или настройки голоса). */
+    fun refreshSettings(context: Context) { synchronized(this) { tts?.let { applySettings(context.applicationContext, it) } } }
+
     private fun applySettings(context: Context, engine: TextToSpeech) {
-        engine.setSpeechRate(rate(context))
-        engine.setPitch(1.0f)
+        engine.setSpeechRate(rate(context) * Personas.rate(context))
+        engine.setPitch(Personas.pitch(context))
         val voices = russianVoices(engine)
         val chosen = voices.firstOrNull { it.name == savedVoice(context) } ?: voices.firstOrNull()
         if (chosen != null) try { engine.setVoice(chosen) } catch (e: Exception) { /* оставим голос по умолчанию */ }

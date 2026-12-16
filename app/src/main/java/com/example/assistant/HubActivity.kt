@@ -32,6 +32,13 @@ class HubActivity : KitActivity() {
             Tile("🗣", "Разговор голосом", "диалог микрофон") { WakeWordService.startDialog(this); finish() },
             Tile("🧩", "Мини-приложения", "песочница игра калькулятор") { startActivity(Intent(this, SandboxActivity::class.java).putExtra(SandboxActivity.EXTRA_LIST, true)) }
         ),
+        "Игры и характеры" to listOf(
+            Tile("🎵", "Угадай мелодию", "игра песня музыка") { run("угадай мелодию") },
+            Tile("❓", "Викторина", "игра вопросы") { prefill("Викторина про ") },
+            Tile("🏙", "Города", "игра") { run("давай сыграем в города") },
+            Tile("🧩", "Загадки", "игра") { run("загадай загадку") },
+            Tile("🎭", "Характеры", "пират кот дворецкий робот голос стиль") { run("какие есть характеры") }
+        ),
         "Создавать" to listOf(
             Tile("🎨", "Рисовать", "рисовалка холст кисть набросок") { startActivity(DrawActivity.intent(this)) },
             Tile("📷", "Умная камера", "распознать прочитать перевести фото снимок") { startActivity(CameraActivity.intent(this)) },
