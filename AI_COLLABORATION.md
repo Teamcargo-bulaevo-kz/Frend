@@ -611,3 +611,11 @@ This file is the persistent handoff point for every work session on this reposit
 - `SettingsGroups` (чистый): порядок групп разделов; `SettingsActivity.arrangeSections` переставляет готовые разделы под подписи групп, `filter` прячет пустые подписи. Неизвестный раздел попадает в «Другое», тест не даёт этому случиться.
 - `HubActivity`: новые группы, ключ «Недавних» без значения после двоеточия.
 Тесты: `ModesTest`. На телефоне НЕ проверялось.
+
+## 2026-12-17 — Claude: контекст, «не то», простой вид (1.78)
+- `ContextGate` (чистый): `Now` (песня, книга, игра), `aboutMusic`/`aboutBook`, `skipPlayerRule` (правила `music_control` с действиями, которым нужна текущая песня, и `dislike_skip` пропускаются, если плеер пуст и во фразе нет слов про музыку), `reroute` (ответ «Сейчас ничего не играет/не читаю» с путей без модели на фразу не про это), `hint` для модели.
+- `AssistantRepository`: `nowState()`; пропуск правила в `handleInner`; перепроверка моделью в `handle` после `handleInner` (`followNote` с пояснением, урок в `Lessons`); подсказка `ContextGate.hint` в системных сообщениях; «не то» после догадки (`ContextGate.guessRoutes`, до 5 минут) сразу переспрашивает модель с пометкой ошибки, подтверждения сохраняются в `pendingState`.
+- `AnswerMeta`: кнопка «Не то» для `guessRoutes` (`understood`, `learned`, `skill`, `assoc`, `music`); строка для понималки «понял как «…»».
+- `MessageAdapter.simple`, prefs `simple_ui` (по умолчанию true), `MainActivity.applyLook`, сокращённая быстрая панель; полоска `R.id.nowBar` обновляется раз в 1,5 с, пока чат на экране.
+- `Modes.looks`, группа «Вид чата» в `ModePicker`, переключатель в разделе «Внешний вид».
+Тесты: `ContextGateTest`. На телефоне НЕ проверялось.

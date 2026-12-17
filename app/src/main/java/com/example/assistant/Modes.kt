@@ -51,4 +51,16 @@ object Modes {
         val b = when (brain) { "online" -> "Онлайн"; "offline" -> "Офлайн"; else -> "Авто" }
         return "⚡ $p · 🧠 $b · 💭 ${depthTitle(depth)} ▾"
     }
+
+    // ---------------------------------------------------------------- вид чата
+
+    const val SIMPLE = "simple"
+    const val FULL = "full"
+    val looks = listOf(SIMPLE, FULL)
+
+    fun lookTitle(look: String) = if (look == FULL) "Подробный" else "Простой"
+
+    fun lookDescribe(look: String) = if (look == FULL)
+        "Под каждым ответом: как понял, время, копировать, оценка; все быстрые кнопки"
+    else "Чисто: подсказка «как понял» только когда я угадывал, оценка под последним ответом, три быстрые кнопки"
 }

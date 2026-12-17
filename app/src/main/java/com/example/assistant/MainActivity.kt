@@ -245,7 +245,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<TextView>(R.id.modesDrawer).setOnClickListener {
             drawer.closeDrawers()
-            ModePicker.show(this) { refreshModePill() }
+            ModePicker.show(this) { refreshModePill(); applyLook() }
         }
         findViewById<Button>(R.id.newChatDrawerButton).setOnClickListener { startNewChat() }
 
@@ -329,14 +329,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         visible = false
+        nowHandler.removeCallbacks(nowTick)
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         visible = true
-        buildQuickBar()
+        applyLook()
         refreshModePill()
+        nowHandler.removeCallbacks(nowTick)
+        nowHandler.post(nowTick)
         handleExtras(intent)
         if (!::input.isInitialized) return
         val prefs = getSharedPreferences("assistant_prefs", MODE_PRIVATE)
@@ -668,8 +671,10 @@ class MainActivity : AppCompatActivity() {
         // Чат сворачивается, и действие выполняется над приложением, которое было под ним
         bar.addView(chip("Aあ  Перевести экран") { moveTaskToBack(true); ScreenQuick.translate(this, 900L) })
         bar.addView(chip("?  Что на экране") { moveTaskToBack(true); ScreenQuick.ask(this, 900L) })
+        // Простой вид: только самое частое (диалог, что на экране, перевод); остальное в Меню
+        val simple = simpleUi()
         liveChip = chip(liveLabel()) { ScreenQuick.toggleLive(this); liveChip?.text = liveLabel() }
-        bar.addView(liveChip)
+        if (!simple) bar.addView(liveChip)
         // Третья: управление экраном — вкл/выкл; включили — чат сворачивается, говори задание
         var agentChip: TextView? = null
         agentChip = chip(agentLabel()) {
@@ -678,7 +683,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, if (on) "Говори, что сделать на экране" else "Управление экраном выключено", Toast.LENGTH_SHORT).show()
             if (on && AssistantAccessibilityService.instance != null) moveTaskToBack(true)
         }
-        bar.addView(agentChip)
+        if (!simple || ScreenAgent.mode(this)) bar.addView(agentChip)
         var dialogChip: TextView? = null
         dialogChip = chip(dialogLabel()) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -690,14 +695,67 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, if (on) "Слушаю постоянно — говори. «Хватит» или кнопка — закончить" else "Диалог закончен", Toast.LENGTH_SHORT).show()
         }
         bar.addView(dialogChip, 0)
-        bar.addView(chip("⏰  Запланировано") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) })
+        if (!simple) bar.addView(chip("⏰  Запланировано") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) })
+    }
+
+    private fun simpleUi() = getSharedPreferences("assistant_prefs", MODE_PRIVATE).getBoolean("simple_ui", true)
+
+    /** Применить вид чата (простой или подробный) без перезапуска. */
+    private fun applyLook() {
+        adapter.simple = simpleUi()
+        findViewById<TextView>(R.id.appVersion)?.visibility = if (simpleUi()) View.GONE else View.VISIBLE
+        buildQuickBar()
+    }
+
+    // ---------------------------------------------------------------- что идёт сейчас: песня или книга
+
+    private val nowHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val nowTick = object : Runnable {
+        override fun run() { refreshNowBar(); if (visible) nowHandler.postDelayed(this, 1500L) }
+    }
+    private var nowBookId = ""
+    private var nowBookTitle = ""
+
+    /** Полоска над вводом: что играет или читается, пауза и «дальше»; нажатие открывает плеер или читалку. */
+    private fun refreshNowBar() {
+        val bar = findViewById<View>(R.id.nowBar) ?: return
+        val text = findViewById<TextView>(R.id.nowText)
+        val play = findViewById<TextView>(R.id.nowPlay)
+        val next = findViewById<TextView>(R.id.nowNext)
+        val track = if (MusicService.instance != null) PlayerState.track else null
+        fun later() = nowHandler.postDelayed({ refreshNowBar() }, 350L)
+        when {
+            track != null -> {
+                bar.visibility = View.VISIBLE
+                val who = track.artist.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) }
+                text.text = "🎵  " + (if (who != null) "$who · ${track.title}" else track.title) + (PlayerState.wave?.let { " · ${it.title()}" } ?: "")
+                play.text = if (PlayerState.playing) "⏸" else "▶"
+                play.contentDescription = if (PlayerState.playing) "Пауза" else "Играть"
+                play.setOnClickListener { MusicService.instance?.togglePlay(); later() }
+                next.visibility = View.VISIBLE
+                next.setOnClickListener { MusicService.instance?.skipNext(); later() }
+                bar.setOnClickListener { startActivity(Intent(this, PlayerActivity::class.java)) }
+            }
+            BookReadService.active -> {
+                bar.visibility = View.VISIBLE
+                val id = BookReadService.bookId
+                if (id != nowBookId) { nowBookId = id; nowBookTitle = try { BookLibrary.entry(this, id)?.title.orEmpty() } catch (_: Exception) { "" } }
+                text.text = "📖  " + nowBookTitle.ifBlank { "Книга" } + if (BookReadService.reading) " · читаю" else " · пауза"
+                play.text = if (BookReadService.reading) "⏸" else "▶"
+                play.contentDescription = if (BookReadService.reading) "Пауза" else "Читать"
+                play.setOnClickListener { if (BookReadService.reading) BookReadService.pause(this) else BookReadService.resume(this); later() }
+                next.visibility = View.GONE
+                bar.setOnClickListener { startActivity(Intent(this, ReaderActivity::class.java).putExtra(ReaderActivity.EXTRA_ID, id)) }
+            }
+            else -> bar.visibility = View.GONE
+        }
     }
 
     /** Кнопка режимов под полем ввода: питание, мозг, глубина ответа. Нажатие — панель выбора снизу. */
     private fun refreshModePill() {
         val pill = findViewById<TextView>(R.id.modePill) ?: return
         pill.text = ModePicker.pill(this)
-        pill.setOnClickListener { ModePicker.show(this) { pill.text = ModePicker.pill(this) } }
+        pill.setOnClickListener { ModePicker.show(this) { pill.text = ModePicker.pill(this); applyLook() } }
     }
 
     private fun dialogLabel() = if (WakeWordService.stickyDialog(this)) "🎙  Диалог: вкл" else "🎙  Диалог"

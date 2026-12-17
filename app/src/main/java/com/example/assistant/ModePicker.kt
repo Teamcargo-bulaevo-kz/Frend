@@ -13,7 +13,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.switchmaterial.SwitchMaterial
 
 /**
- * Панель быстрого выбора снизу (как выбор модели и уровня усилий): режим питания, мозг, глубина ответа.
+ * Панель быстрого выбора снизу (как выбор модели и уровня усилий): режим питания, мозг, глубина ответа, вид чата.
  * Открывается кнопкой у поля ввода в чате, из меню, с домашнего экрана. Меняется сразу, без перезапуска.
  */
 object ModePicker {
@@ -80,6 +80,11 @@ object ModePicker {
 
         header("💭 Глубина ответа")
         group(Modes.depths, { depth(c) }, { Modes.depthTitle(it) }, { Modes.depthDescribe(it) }) { setDepth(c, it) }
+
+        header("🎨 Вид чата")
+        group(Modes.looks, { if (prefs(c).getBoolean("simple_ui", true)) Modes.SIMPLE else Modes.FULL }, { Modes.lookTitle(it) }, { Modes.lookDescribe(it) }) {
+            prefs(c).edit().putBoolean("simple_ui", it == Modes.SIMPLE).apply()
+        }
 
         box.addView(TextView(c).apply {
             text = "Все настройки ›"; textSize = 14f; setTextColor(col(R.color.chat_accent)); setPadding(dp(4), dp(14), dp(4), dp(4))

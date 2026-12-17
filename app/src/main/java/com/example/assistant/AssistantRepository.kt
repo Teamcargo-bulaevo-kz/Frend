@@ -246,6 +246,21 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             val prev = Lessons.previousRequest(history)
             if (prev != null) {
                 Lessons.add(context, "negative", prev, history.lastOrNull { it.role == "assistant" }?.text.orEmpty())
+                // Ошиблась догадка без модели (правило, понималка, выученное): сразу перепроверяем моделью с пометкой, что было не то
+                val last = Decisions.last?.takeIf { System.currentTimeMillis() - it.at < 5 * 60_000L && it.route in ContextGate.guessRoutes }
+                if (last != null && modelOnline()) {
+                    val again = last.prompt.ifBlank { prev }
+                    route = ""; routeDetail = ""; toolsUsed.clear(); callsUsed.clear(); asks.clear()
+                    currentPrompt = again
+                    followNote = "Пользователь сказал «не то»: на просьбу «$again» я ошибочно сделал «${last.detail.take(60)}» (${AnswerMeta.routeLabel(last.route)}). " +
+                        "Пойми просьбу заново по смыслу и разговору, не повторяй ту же ошибку; если неясно, коротко переспроси."
+                    val r = handleInner(again, fromVoice, forceModel = true)
+                    if (asks.isNotEmpty()) {
+                        pendingState = Pending(asks.toList(), System.currentTimeMillis())
+                        return "Понял, не то. Перепроверил:\n$r\nСкажи «да» или «нет»."
+                    }
+                    return "Понял, не то. Перепроверил:\n$r"
+                }
                 return "Понял, ошибся с «${prev.take(60)}». Запомнил — разберусь при обучении. Скажи по-другому или научи: «когда я говорю …, делай …»."
             }
         }
@@ -275,6 +290,17 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         route = ""; routeDetail = ""; toolsUsed.clear(); callsUsed.clear()
         snapshot = if (contextOn()) try { withContext(Dispatchers.IO) { ContextSense.current(context) } } catch (_: Exception) { ContextSense.Snapshot() } else ContextSense.Snapshot()
         var raw = handleInner(effective, fromVoice, forceModel)
+        // «Сейчас ничего не играет» на фразу не про музыку: догадка была мимо, перепроверяем моделью
+        if (ContextGate.reroute(effective, route, raw)) {
+            ListenLog.add(context, "контекст", "«$effective» → «${raw.take(40)}» (${AnswerMeta.routeLabel(route)}) не к месту, перепроверяю")
+            Lessons.add(context, "negative", effective, raw)
+            val guessed = routeDetail
+            raw = if (modelOnline()) {
+                route = ""; routeDetail = ""; toolsUsed.clear(); callsUsed.clear()
+                followNote = "Похожая команда «${guessed.take(60)}» не подошла: музыка не играет. Пойми реплику «${effective.trim()}» по смыслу и разговору."
+                handleInner(effective, fromVoice, forceModel = true)
+            } else ContextGate.offlineReply(effective)
+        }
         val failed = Lessons.looksFailed(raw)
         if (failed) Lessons.add(context, "fail", effective, raw)
         remember(chatId, FollowUp.Turn(effective, now0, route.ifBlank { "model" }, callsUsed.toList(), !failed))
@@ -399,6 +425,19 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         else "Не получилось ответить: уведомление уже убрано. Открой переписку или скажи «напиши ${t.title.take(20)} …»."
 
     // ---------------------------------------------------------------- книги
+
+    /** Что идёт сейчас: песня, книга, игра (для проверки команд по обстановке и подсказки модели). */
+    private fun nowState(): ContextGate.Now = try {
+        val t = if (MusicService.instance != null) PlayerState.track else null
+        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+        val book = if (BookReadService.active) BookLibrary.entry(context, BookReadService.bookId)?.title.orEmpty() else ""
+        ContextGate.Now(
+            track = t?.title.orEmpty(), playing = t != null && PlayerState.playing,
+            otherAudio = t == null && !BookReadService.reading && am.isMusicActive,
+            book = book, bookReading = BookReadService.reading,
+            game = game?.takeIf { gameActive() }?.kind?.title.orEmpty()
+        )
+    } catch (_: Exception) { ContextGate.Now() }
 
     private fun modelOnline() = OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank()
 
@@ -637,7 +676,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
         // Уровень 1: правила
         local?.let { command ->
-            runLocal(command)?.let { because("rules", command.name); return it }
+            // «Сначала», «повторяй», «надоела» без музыки — не про плеер: пусть поймут дальше (выученное, понималка, модель)
+            val act = (command.args["action"] ?: command.args["kind"])?.toString()
+            if (ContextGate.skipPlayerRule(command.name, act, prompt, nowState()))
+                ListenLog.add(context, "контекст", "«$prompt» → плеер (${act}), но музыка не играет: пропускаю правило")
+            else runLocal(command)?.let { because("rules", command.name); return it }
         }
         // Вопрос о состоянии («что с интернетом?», «работает ли вайфай») — отвечаем состоянием, ничего не переключая
         if (QuestionGuard.isQuestion(prompt)) QuestionGuard.statusTopic(prompt)?.let { topic ->
@@ -1052,7 +1095,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             // Свои указания пользователя и включённые навыки-инструкции из «Промпт и навыки»
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Опыт: похожие прошлые просьбы и чем кончилось; что умеет упомянутое приложение
-            listOfNotNull(ContextSense.hintText(snapshot), try { FollowUp.recentNote(recentTurns(ChatHistory.currentId(context)), System.currentTimeMillis()) } catch (_: Exception) { null },
+            listOfNotNull(ContextSense.hintText(snapshot), ContextGate.hint(nowState()), try { FollowUp.recentNote(recentTurns(ChatHistory.currentId(context)), System.currentTimeMillis()) } catch (_: Exception) { null },
                 try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null })
                 .joinToString("\n").ifBlank { null }?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Что известно о приложениях из просьбы и команды своих приложений (Frend Connect)

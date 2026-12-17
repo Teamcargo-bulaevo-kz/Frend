@@ -82,8 +82,14 @@ object AnswerMeta {
             if (plain.length > 700) out += "Короче" to "скажи то же самое короче, в 3–4 предложениях"
             else if (plain.length in 60..700) out += "Подробнее" to "расскажи подробнее"
         }
-        return out.distinctBy { it.second }.take(3)
+        val res = out.distinctBy { it.second }
+        // Догадка без модели: кнопка «Не то» сразу перепроверяет просьбу моделью
+        if (!failed && route in guessRoutes) return res.take(2) + ("Не то" to "не то")
+        return res.take(3)
     }
+
+    /** Пути, где ассистент мог угадать неверно (не встроенное правило и не модель). */
+    val guessRoutes = setOf("understood", "learned", "skill", "assoc", "music")
 
     fun build(route: String, detail: String, calls: List<FollowUp.Call>, ms: Long, understood: String, chips: List<Pair<String, String>>): String =
         JSONObject().put("r", route).put("d", detail.take(160)).put("ms", ms).put("u", understood.take(160))
@@ -103,8 +109,13 @@ object AnswerMeta {
     private fun seconds(ms: Long): String = if (ms <= 0) "" else if (ms < 10_000) String.format(java.util.Locale.ROOT, "%.1f с", ms / 1000.0).replace('.', ',') else "${ms / 1000} с"
 
     /** Короткая строка: «понималка · Wi-Fi: вкл · 0,4 с». */
-    fun line(m: Meta): String = (listOf((if (m.understood.isNotBlank()) "продолжение · " else "") + routeLabel(m.route)) + m.did.take(2) + listOf(seconds(m.ms)))
-        .filter { it.isNotBlank() }.joinToString(" · ")
+    fun line(m: Meta): String {
+        // Понималка: сразу видно, как понята фраза («понял как «повтори эту песню»»), — ошибку заметно без «Почему так?»
+        val head = if (m.route == "understood" && m.detail.substringBefore('|').isNotBlank()) "понял как «${m.detail.substringBefore('|').take(50)}»"
+            else routeLabel(m.route)
+        return (listOf((if (m.understood.isNotBlank()) "продолжение · " else "") + head) + m.did.take(2) + listOf(seconds(m.ms)))
+            .filter { it.isNotBlank() }.joinToString(" · ")
+    }
 
     /** Подробно: для «Почему так?». */
     fun details(m: Meta): String = buildString {

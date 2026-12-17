@@ -221,6 +221,54 @@
             </LinearLayout>
         </FrameLayout>
 
+        <!-- Что идёт сейчас: песня или книга, с кнопками; нажатие открывает плеер или читалку -->
+        <LinearLayout
+            android:id="@+id/nowBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="2dp"
+            android:background="@drawable/chip_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingEnd="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/nowText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:textColor="@color/chat_text"
+                android:textSize="13.5sp" />
+
+            <TextView
+                android:id="@+id/nowPlay"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:gravity="center"
+                android:textColor="@color/chat_accent"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/nowNext"
+                android:layout_width="40dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:gravity="center"
+                android:text="⏭"
+                android:textColor="@color/chat_accent"
+                android:textSize="17sp" />
+        </LinearLayout>
+
         <!-- Быстрые кнопки экрана: перевести, что на экране, живой экран -->
         <HorizontalScrollView
             android:id="@+id/quickBarScroll"

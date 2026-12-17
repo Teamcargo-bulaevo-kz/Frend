@@ -516,6 +516,9 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         section("Внешний вид", "Изменения сохраняются на устройстве")
+        addSwitch("Простой вид чата", "Меньше значков под ответами: «как понял» только когда я угадывал, оценка под последним ответом, три быстрые кнопки. Выключи, чтобы видеть всё", prefs.getBoolean("simple_ui", true)) {
+            prefs.edit().putBoolean("simple_ui", it).apply()
+        }
         addChoice("Тема приложения", arrayOf("Как в системе", "Светлая", "Тёмная"), prefs.getString("app_theme", "system") ?: "system",
             arrayOf("system", "light", "dark")) { selected ->
             prefs.edit().putString("app_theme", selected).apply()

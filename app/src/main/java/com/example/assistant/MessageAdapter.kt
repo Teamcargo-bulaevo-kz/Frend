@@ -54,6 +54,14 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     var highlight: String = ""
         set(v) { field = v; notifyDataSetChanged() }
 
+    /**
+     * Простой вид: под ответом только то, что помогает поправить ошибку. Строка «как понял» видна,
+     * когда ассистент угадывал без модели или достраивал реплику; 👍/👎 только под последним ответом;
+     * копирование через долгое нажатие.
+     */
+    var simple: Boolean = true
+        set(v) { if (field != v) { field = v; notifyDataSetChanged() } }
+
     private val rated = HashMap<Long, Double>()
     private var typing = false
     private var animateFrom = Int.MAX_VALUE
@@ -220,7 +228,8 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         // Как понял и что сделал
         val meta = if (mine) null else AnswerMeta.parse(m.meta)
-        val metaLine = meta?.let { AnswerMeta.line(it) }.orEmpty()
+        val showMeta = meta != null && (!simple || meta.route in AnswerMeta.guessRoutes || meta.understood.isNotBlank())
+        val metaLine = if (showMeta) meta?.let { AnswerMeta.line(it) }.orEmpty() else ""
         holder.meta.visibility = if (metaLine.isNotBlank()) View.VISIBLE else View.GONE
         holder.meta.text = if (metaLine.isNotBlank()) "🧠 $metaLine" else ""
         holder.meta.setTextColor(dim)
@@ -231,11 +240,11 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         holder.time.alpha = 0.7f
         val time = DateFormat.getTimeFormat(context).format(Date(m.timestamp))
         holder.time.text = if (m.edited) "изменено · $time" else time
-        holder.copy.visibility = if (mine) View.GONE else View.VISIBLE
+        holder.copy.visibility = if (mine || simple) View.GONE else View.VISIBLE
         // Оценка ответа: 👍 — так правильно, 👎 — не то (учится, дважды «не то» не повторяет)
         val row = holder.time.parent as LinearLayout
         for (i in row.childCount - 1 downTo 0) if (row.getChildAt(i).tag == "rate") row.removeViewAt(i)
-        if (!mine && index > 0 && onRate != null) {
+        if (!mine && index > 0 && onRate != null && (!simple || index == items.lastIndex || rated.containsKey(m.timestamp))) {
             val chosen = rated[m.timestamp]
             listOf("👍" to 1.0, "👎" to -1.0).forEach { (icon, value) ->
                 row.addView(TextView(context).apply {
