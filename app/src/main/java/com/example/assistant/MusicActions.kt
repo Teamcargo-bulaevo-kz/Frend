@@ -29,7 +29,13 @@ object MusicActions {
             override fun run() {
                 if (System.currentTimeMillis() - began > 15_000L || !Speaker.isBusy()) {
                     val intent = Intent(app, MusicService::class.java).setAction(MusicService.ACTION_PLAY)
-                    ContextCompat.startForegroundService(app, intent)
+                    // Android 12+ может запретить запуск из фона: без защиты это роняло всё приложение
+                    try { ContextCompat.startForegroundService(app, intent) }
+                    catch (e: Exception) {
+                        try { app.startService(intent) } catch (_: Exception) {
+                            android.widget.Toast.makeText(app, "Android не дал включить музыку в фоне. Открой Frend или выдай «Без ограничений батареи» в «Доступах».", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                 } else handler.postDelayed(this, 250L)
             }
         }

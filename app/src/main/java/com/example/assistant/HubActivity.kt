@@ -17,41 +17,43 @@ class HubActivity : KitActivity() {
 
     companion object { const val EXTRA_SCHEDULED = "scheduled" }
 
-    private class Tile(val icon: String, val title: String, val keys: String = "", val action: () -> Unit)
+    /** needs — доступ из [Access], без которого функция не работает: плитка помечается, нажатие предлагает выдать. */
+    private class Tile(val icon: String, val title: String, val keys: String = "", val needs: String? = null, val action: () -> Unit)
 
     private var query = ""
     private lateinit var groupsBox: LinearLayout
     private val prefs by lazy { getSharedPreferences("assistant_prefs", MODE_PRIVATE) }
 
     private fun groups(): List<Pair<String, List<Tile>>> = listOf(
-        "Главное" to listOf(
+        "Главное" to listOfNotNull(
+            mainMissing().takeIf { it > 0 }?.let { n -> Tile("🔐", "Доступы: не хватает $n", "разрешения доступ shizuku") { startActivity(AccessActivity.intent(this)) } },
             Tile("⚡", "Режимы: ${Modes.powerShort(PowerMode.chosen(this))}", "питание энергия эконом максимум мозг офлайн онлайн глубина ответа быстро глубоко") { ModePicker.show(this) { rebuild() } },
-            Tile("🗣", "Разговор голосом", "диалог микрофон") { WakeWordService.startDialog(this); finish() },
+            Tile("🗣", "Разговор голосом", "диалог микрофон", needs = "mic") { WakeWordService.startDialog(this); finish() },
             Tile("📝", "Заметки и память", "запиши факт база знаний") { open(NotesActivity::class.java) },
             Tile("⏰", "Запланировано", "напоминание будильник расписание позже") { scheduled() },
-            Tile("📷", "Умная камера", "распознать прочитать перевести фото снимок") { startActivity(CameraActivity.intent(this)) },
-            Tile("📂", "Проводник", "файлы папки загрузки") { open(ExplorerActivity::class.java) }
+            Tile("📷", "Умная камера", "распознать прочитать перевести фото снимок", needs = "camera") { startActivity(CameraActivity.intent(this)) },
+            Tile("📂", "Проводник", "файлы папки загрузки", needs = "files") { open(ExplorerActivity::class.java) }
         ),
         "Экран" to listOf(
-            Tile("👁", "Что на экране", "посмотри") { finish(); ScreenQuick.ask(this, 900L) },
-            Tile("Aあ", "Перевести экран", "перевод язык") { finish(); ScreenQuick.translate(this, 900L) },
-            Tile("📡", "Живой экран", "следить") { ScreenQuick.toggleLive(this) },
-            Tile("🤖", if (ScreenAgent.mode(this)) "Управление экраном: вкл" else "Управление экраном", "агент нажимать") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
-            Tile("🖐", "Сделай за меня", "нажми открой") { prefill("На экране ") }
+            Tile("👁", "Что на экране", "посмотри", needs = "accessibility") { finish(); ScreenQuick.ask(this, 900L) },
+            Tile("Aあ", "Перевести экран", "перевод язык", needs = "accessibility") { finish(); ScreenQuick.translate(this, 900L) },
+            Tile("📡", "Живой экран", "следить", needs = "accessibility") { ScreenQuick.toggleLive(this) },
+            Tile("🤖", if (ScreenAgent.mode(this)) "Управление экраном: вкл" else "Управление экраном", "агент нажимать", needs = "accessibility") { val on = ScreenAgent.toggle(this); toast(if (on) "Говори, что сделать на экране" else "Выключено"); rebuild() },
+            Tile("🖐", "Сделай за меня", "нажми открой", needs = "accessibility") { prefill("На экране ") }
         ),
         "Телефон" to listOf(
             Tile("📱", "Сводка телефона", "состояние память батарея") { run("состояние телефона") },
             Tile("🔋", "Кто тратит заряд", "батарея аккумулятор") { run("какие приложения тратят заряд") },
-            Tile("💾", "Что занимает место", "память хранилище") { run("что занимает место") },
-            Tile("🗂", "Разложить загрузки", "сортировать файлы") { run("разложи загрузки по папкам") },
-            Tile("🔔", "Уведомления", "прочитай ответь") { run("прочитай уведомления") },
+            Tile("💾", "Что занимает место", "память хранилище", needs = "files") { run("что занимает место") },
+            Tile("🗂", "Разложить загрузки", "сортировать файлы", needs = "files") { run("разложи загрузки по папкам") },
+            Tile("🔔", "Уведомления", "прочитай ответь", needs = "notif_read") { run("прочитай уведомления") },
             Tile("🎛", "Переключатели", "вайфай блютуз фонарик") { prefill("Выключи ") },
             Tile("📲", "Приложения и интеграции", "frend connect github") { open(AppsActivity::class.java) }
         ),
         "Музыка и книги" to listOf(
-            Tile("🎵", "Плеер", "песни треки") { open(MusicActivity::class.java) },
-            Tile("🌊", "Моя волна", "рекомендации") { run("включи мою волну") },
-            Tile("✨", "Под настроение", "музыка") { prefill("Включи музыку под настроение: ") },
+            Tile("🎵", "Плеер", "песни треки", needs = "media") { open(MusicActivity::class.java) },
+            Tile("🌊", "Моя волна", "рекомендации", needs = "media") { run("включи мою волну") },
+            Tile("✨", "Под настроение", "музыка", needs = "media") { prefill("Включи музыку под настроение: ") },
             Tile("📚", "Книги", "читать вслух fb2 epub txt библиотека") { open(BooksActivity::class.java) },
             Tile("📖", "Продолжить книгу", "читать вслух дальше") { run("продолжи читать книгу") }
         ),
@@ -80,13 +82,14 @@ class HubActivity : KitActivity() {
             Tile("🛠", "Мои навыки", "умения") { run("мои навыки") },
             Tile("📜", "Промпт и навыки", "характер личность инструкция") { open(PromptSkillsActivity::class.java) },
             Tile("🪄", "Сценарии и схемы алгоритмов", "редактор шаги") { startActivity(Intent(this, PromptSkillsActivity::class.java).putExtra("tab", 2)) },
-            Tile("⏺", "Записать показом", "запись сценария") { run("запиши сценарий") },
+            Tile("⏺", "Записать показом", "запись сценария", needs = "accessibility") { run("запиши сценарий") },
             Tile("🎓", "Задачи, ассоциации, мысли", "научись обучение") { open(LearningActivity::class.java) },
             Tile("🔁", "Опыт и привычки", "награды эпизоды") { startActivity(Intent(this, LearningActivity::class.java).putExtra("tab", 3)) },
             Tile("🧾", "Что ты выучил", "выученное") { run("чему ты научился") },
             Tile("🌙", "Ночное обучение", "сон ночь") { run("начни ночное обучение") }
         ),
         "Настройки" to listOf(
+            Tile("🔐", "Доступы и разрешения", "разрешения доступ shizuku шизуку права микрофон камера") { startActivity(AccessActivity.intent(this)) },
             Tile("⚙️", "Все настройки", "параметры голос энергия разрешения") { open(SettingsActivity::class.java) },
             Tile("🏠", "Домашний экран Frend", "рабочий стол лаунчер вторая ос приложения") { open(HomeActivity::class.java) },
             Tile("👋", "Жесты и виджет", "встряхнуть перевернуть экраном вниз виджет") { gestures() }
@@ -107,8 +110,18 @@ class HubActivity : KitActivity() {
         if (intent.getBooleanExtra(EXTRA_SCHEDULED, false)) { intent.removeExtra(EXTRA_SCHEDULED); scheduled() }
     }
 
+    private var started = false
+
+    /** Вернулись (например, выдав доступ): обновить пометки и подписи плиток. */
+    override fun onResume() {
+        super.onResume()
+        if (started && ::groupsBox.isInitialized) fillGroups()
+        started = true
+    }
+
     private fun fillGroups() {
         groupsBox.removeAllViews()
+        granted = AccessCheck.grantedSet(this)
         val all = groups()
         val q = query.trim().lowercase()
         if (q.isNotEmpty()) {
@@ -148,11 +161,13 @@ class HubActivity : KitActivity() {
     }
 
     private fun tile(t: Tile): MaterialCardView {
+        val locked = t.needs != null && t.needs !in granted
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setPadding(dp(6), dp(8), dp(6), dp(8))
             addView(label(t.icon, 24f).apply { gravity = Gravity.CENTER })
             addView(label(t.title, 12.5f).apply { gravity = Gravity.CENTER; maxLines = 2; setPadding(0, dp(4), 0, 0) })
+            if (locked) addView(label("🔒 нужен доступ", 10.5f, dim = true).apply { gravity = Gravity.CENTER; maxLines = 1 })
         }
         return MaterialCardView(this).apply {
             radius = dp(16).toFloat(); cardElevation = 0f
@@ -161,8 +176,24 @@ class HubActivity : KitActivity() {
             isClickable = true; isFocusable = true
             contentDescription = t.title
             addView(inner)
-            setOnClickListener { remember(t); t.action() }
+            alpha = if (locked) 0.75f else 1f
+            setOnClickListener { remember(t); if (locked) askAccess(t) else t.action() }
         }
+    }
+
+    /** Выданные доступы: считаются один раз на построение меню. */
+    private var granted: Set<String> = emptySet()
+
+    private fun mainMissing() = Access.items.count { it.main && it.id !in granted }
+
+    /** Функции не хватает доступа: объяснить, что он даёт, и предложить выдать (или всё равно открыть). */
+    private fun askAccess(t: Tile) {
+        val a = Access.byId(t.needs ?: return) ?: return t.action()
+        androidx.appcompat.app.AlertDialog.Builder(this).setTitle("${t.icon} ${t.title}")
+            .setMessage("${Access.need(a.id)}\n\nС этим доступом работает:\n" + a.features.joinToString("\n") { "• $it" })
+            .setPositiveButton("Разрешить") { _, _ -> startActivity(AccessActivity.intent(this, a.id)) }
+            .setNeutralButton("Всё равно открыть") { _, _ -> t.action() }
+            .setNegativeButton("Отмена", null).show()
     }
 
     private fun open(c: Class<*>) = startActivity(Intent(this, c))
@@ -179,7 +210,13 @@ class HubActivity : KitActivity() {
         val checked = booleanArrayOf(Gestures.shakeOn(this), Gestures.flipOn(this))
         androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Жесты")
             .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
-            .setPositiveButton("Сохранить") { _, _ -> Gestures.set(this, checked[0], checked[1]) }
+            .setPositiveButton("Сохранить") { _, _ ->
+                Gestures.set(this, checked[0], checked[1])
+                if (checked[0] && !AccessCheck.granted(this, "overlay"))
+                    toast("Чтобы по встряхиванию открывалось окно, выдай «Поверх других окон» в «Доступах». Без него Frend слушает без окна")
+                if ((checked[0] || checked[1]) && !AccessCheck.granted(this, "battery"))
+                    toast("Совет: выдай «Без ограничений батареи», иначе жесты могут засыпать")
+            }
             .setNeutralButton("Про виджет") { _, _ ->
                 androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Виджет Frend")
                     .setMessage("Долгое нажатие на пустое место рабочего стола → «Виджеты» → Frend. Кнопки: сказать, чат, продолжить книгу (пауза), Моя волна. Верхняя строка: что играет или читается.")

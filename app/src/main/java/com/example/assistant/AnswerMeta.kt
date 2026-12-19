@@ -59,6 +59,8 @@ object AnswerMeta {
         val out = ArrayList<Pair<String, String>>()
         val turn = FollowUp.Turn(effective, 0L, route, calls)
         val t = TextMatch.normalize(effective)
+        // Не хватает доступа: кнопка сразу к нему (обрабатывает чат, в модель не уходит)
+        Access.idForMessage(answer)?.let { id -> Access.byId(id)?.let { out += "🔐 Выдать «${it.title}»" to "$ACCESS_PREFIX$id" } }
         if (failed) out += "Ещё раз" to "ещё раз"
         FollowUp.subject(turn)?.let { (verb, obj) ->
             FollowUp.opposite(verb)?.let { opp ->
@@ -87,6 +89,9 @@ object AnswerMeta {
         if (!failed && route in guessRoutes) return res.take(2) + ("Не то" to "не то")
         return res.take(3)
     }
+
+    /** Подсказка с таким началом открывает экран доступов, а не отправляется в чат. */
+    const val ACCESS_PREFIX = "access:"
 
     /** Пути, где ассистент мог угадать неверно (не встроенное правило и не модель). */
     val guessRoutes = setOf("understood", "learned", "skill", "assoc", "music")

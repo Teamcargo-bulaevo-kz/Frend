@@ -151,7 +151,7 @@ class ShareActivity : AppCompatActivity() {
                     } catch (_: Exception) { null }
                 }
             }
-            toast(if (saved.isEmpty()) "Не сохранилось (нужен доступ к файлам)" else "Сохранено в Assistant/Входящие: ${saved.joinToString(", ")}")
+            toast(if (saved.isEmpty()) "Не сохранилось: нужен доступ «Все файлы» (Меню → Доступы и разрешения)" else "Сохранено в Assistant/Входящие: ${saved.joinToString(", ")}")
             finish()
         }
     }

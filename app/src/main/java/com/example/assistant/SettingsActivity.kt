@@ -134,6 +134,10 @@ class SettingsActivity : AppCompatActivity() {
         addAction(ModePicker.pill(this).removeSuffix(" ▾"), "Режимы: питание, мозг (онлайн или офлайн), глубина ответа. Нажми, чтобы сменить") {
             ModePicker.show(this) { recreate() }
         }
+        accessSeen = AccessCheck.grantedSet(this)
+        addAction("🔐 Доступы и разрешения", Access.summary(accessSeen) + " Что каждое разрешение даёт и кнопка «Разрешить»") {
+            startActivity(AccessActivity.intent(this))
+        }
         addSwitch("Слово активации", "Слушать фразу-обращение в фоне", WakeWordService.enabled(this)) { enabled ->
             if (!enabled) WakeWordService.setEnabled(this, false)
             else if (WakeWordService.hasMicPermission(this)) WakeWordService.setEnabled(this, true)
@@ -720,6 +724,14 @@ class SettingsActivity : AppCompatActivity() {
             }
             refs.forEach { r -> sections.addView(r.head, at++); sections.addView(r.body, at++) }
         }
+    }
+
+    /** Доступы на момент построения экрана: вернулись с другими — перестроить подписи. */
+    private var accessSeen: Set<String> = emptySet()
+
+    override fun onRestart() {
+        super.onRestart()
+        if (AccessCheck.grantedSet(this) != accessSeen) recreate()
     }
 
     private class SectionRef(val head: View, val body: LinearLayout, val title: String, val text: String)

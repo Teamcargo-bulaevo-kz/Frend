@@ -834,6 +834,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 val d = ModePicker.depth(context)
                 "Глубина ответа: «${Modes.depthTitle(d)}» — ${Modes.depthDescribe(d)}."
             }
+            "access_open" -> withContext(Dispatchers.Main) {
+                PhoneActions.launch(context, AccessActivity.intent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                Access.summary(AccessCheck.grantedSet(context)) + " Открыл «Доступы и разрешения»: там видно, что каждое даёт, и кнопка «Разрешить»."
+            }
             "modes_open" -> withContext(Dispatchers.Main) {
                 val i = android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(MainActivity.EXTRA_MODES, true)

@@ -35,7 +35,9 @@ class FrendWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             v.setOnClickPendingIntent(R.id.widget_voice, act(11, VoiceActivity::class.java))
             v.setOnClickPendingIntent(R.id.widget_chat, act(12, MainActivity::class.java))
-            v.setOnClickPendingIntent(R.id.widget_book, brd(13, ACTION_BOOK))
+            // Книг ещё нет: сразу экран книг (из приёмника Android 10+ не даёт открыть окно, кнопка «молчала» бы)
+            val noBook = !BookReadService.active && BookLibrary.last(c) == null
+            v.setOnClickPendingIntent(R.id.widget_book, if (noBook) act(13, BooksActivity::class.java) else brd(13, ACTION_BOOK))
             v.setOnClickPendingIntent(R.id.widget_wave, brd(14, ACTION_WAVE))
             v.setOnClickPendingIntent(R.id.widget_line, act(15, HomeActivity::class.java))
             val line = when {
@@ -63,7 +65,7 @@ class FrendWidget : AppWidgetProvider() {
                     else -> {
                         val e = BookLibrary.last(c)
                         if (e != null) BookReadService.start(c, e.id)
-                        else c.startActivity(Intent(c, BooksActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        else try { c.startActivity(Intent(c, BooksActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
                     }
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refresh(c) }, 800)

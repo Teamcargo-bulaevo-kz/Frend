@@ -25,7 +25,7 @@
         <ImageButton
             android:id="@+id/moreButton" android:layout_width="48dp" android:layout_height="48dp"
             android:background="@drawable/harmonia_icon_button" android:contentDescription="Ещё"
-            android:padding="12dp" android:scaleType="fitCenter" android:src="@drawable/ic_more" android:tint="@color/harmonia_text" />
+            android:padding="12dp" android:scaleType="fitCenter" android:src="@drawable/ic_more" app:tint="@color/harmonia_text" />
     </LinearLayout>
 
     <EditText

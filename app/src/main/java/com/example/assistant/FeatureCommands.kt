@@ -52,6 +52,7 @@ object FeatureCommands {
         "отвечай быстрее" to "depth_fast",
         "обычная глубина ответов" to "depth_normal",
         "покажи режимы" to "modes_open",
+        "покажи разрешения" to "access_open",
         "обработай опыт сейчас" to "process_now",
         "включи умную камеру" to "camera_live",
         "что ты видишь через камеру" to "camera_describe",

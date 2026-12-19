@@ -114,6 +114,7 @@
         <activity android:name=".ScenarioEditorActivity" android:exported="false" android:label="Редактор сценария" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".AppsActivity" android:exported="false" android:label="Приложения" />
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />
+        <activity android:name=".AccessActivity" android:exported="false" android:label="Доступы и разрешения" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги" />
         <activity android:name=".ReaderActivity" android:exported="false" android:label="Чтение" />
         <!-- «Поделиться → Frend» и «Frend» в меню выделенного текста -->

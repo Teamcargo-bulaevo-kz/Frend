@@ -61,7 +61,10 @@ object Gestures {
     private fun refresh(c: Context) { if (listener != null || shakeOn(c) || flipOn(c)) attach(c) }
 
     private fun onShake(c: Context) {
-        try { c.startActivity(Intent(c, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+        // Окно из фона Android 10+ открывает только с доступом «Поверх других окон»; без него слушаем без окна
+        if (android.provider.Settings.canDrawOverlays(c))
+            try { c.startActivity(Intent(c, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Exception) {}
+        WakeWordService.startDialog(c)
     }
 
     private fun onFlip(c: Context) {

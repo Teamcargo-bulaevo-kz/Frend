@@ -292,10 +292,8 @@ class MusicActivity : AppCompatActivity() {
 
     /** Если приложение упало в прошлый раз, показываем причину и даём отправить. */
     private fun showLastCrash() {
-        val f = java.io.File(filesDir, "last_crash.txt")
-        if (!f.exists()) return
-        val text = try { f.readText() } catch (_: Exception) { return }
-        f.delete()
+        val text = CrashLog.pending(this) ?: return
+        CrashLog.markSeen(this)
         AlertDialog.Builder(this).setTitle("Приложение упало в прошлый раз")
             .setMessage(text.take(1500))
             .setPositiveButton("Поделиться") { _, _ ->

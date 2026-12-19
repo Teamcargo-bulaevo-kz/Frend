@@ -39,9 +39,9 @@
     <ImageButton
         android:id="@+id/heart" android:layout_width="42dp" android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="Нравится"
-        android:padding="11dp" android:scaleType="fitCenter" android:src="@drawable/ic_heart" android:tint="@color/music_text_dim" />
+        android:padding="11dp" android:scaleType="fitCenter" android:src="@drawable/ic_heart" app:tint="@color/music_text_dim" />
     <ImageButton
         android:id="@+id/menu" android:layout_width="42dp" android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless" android:contentDescription="Ещё"
-        android:padding="11dp" android:scaleType="fitCenter" android:src="@drawable/ic_more" android:tint="@color/music_text_dim" />
+        android:padding="11dp" android:scaleType="fitCenter" android:src="@drawable/ic_more" app:tint="@color/music_text_dim" />
 </LinearLayout>

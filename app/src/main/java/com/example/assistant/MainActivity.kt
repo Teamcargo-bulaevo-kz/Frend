@@ -143,7 +143,10 @@ class MainActivity : AppCompatActivity() {
 
         adapter.onLongPress = { m -> showMessageMenu(m) }
         adapter.onMeta = { m -> showWhy(m) }
-        adapter.onChip = { p -> if (!busy) sendPrompt(p) }
+        adapter.onChip = { p ->
+            if (p.startsWith(AnswerMeta.ACCESS_PREFIX)) startActivity(AccessActivity.intent(this, p.removePrefix(AnswerMeta.ACCESS_PREFIX)))
+            else if (!busy) sendPrompt(p)
+        }
         setupSearch()
         setupScrollDown()
         findViewById<TextView>(R.id.editCancel).setOnClickListener { cancelEdit() }
@@ -235,7 +238,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<ImageButton>(R.id.menuButton).setOnClickListener {
             refreshChatList()
-            drawer.openDrawer(android.view.Gravity.START)
+            drawer.openDrawer(androidx.core.view.GravityCompat.START)
         }
         findViewById<ImageButton>(R.id.newChatButton).setOnClickListener { startNewChat() }
         findViewById<ImageButton>(R.id.hubButton).setOnClickListener { startActivity(Intent(this, HubActivity::class.java)) }
@@ -246,6 +249,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.modesDrawer).setOnClickListener {
             drawer.closeDrawers()
             ModePicker.show(this) { refreshModePill(); applyLook() }
+        }
+        findViewById<TextView>(R.id.accessDrawer).setOnClickListener {
+            drawer.closeDrawers()
+            startActivity(AccessActivity.intent(this))
         }
         findViewById<Button>(R.id.newChatDrawerButton).setOnClickListener { startNewChat() }
 
@@ -338,6 +345,7 @@ class MainActivity : AppCompatActivity() {
         visible = true
         applyLook()
         refreshModePill()
+        showCrashOnce()
         nowHandler.removeCallbacks(nowTick)
         nowHandler.post(nowTick)
         handleExtras(intent)
@@ -441,7 +449,7 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
-            drawer.isDrawerOpen(android.view.Gravity.START) -> drawer.closeDrawers()
+            drawer.isDrawerOpen(androidx.core.view.GravityCompat.START) -> drawer.closeDrawers()
             editingTs != null -> cancelEdit()
             findViewById<View>(R.id.searchBar).visibility == View.VISIBLE -> closeSearch()
             else -> super.onBackPressed()
@@ -696,6 +704,20 @@ class MainActivity : AppCompatActivity() {
         }
         bar.addView(dialogChip, 0)
         if (!simple) bar.addView(chip("⏰  Запланировано") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) })
+    }
+
+    /** Упали в прошлый раз: коротко сказать, что случилось, и дать скопировать отчёт для исправления. */
+    private fun showCrashOnce() {
+        val text = CrashLog.pending(this) ?: return
+        CrashLog.markSeen(this)
+        AlertDialog.Builder(this).setTitle("Frend упал в прошлый раз")
+            .setMessage(CrashLog.headline(text) + "\n\nЧтобы это исправить, отправь отчёт разработчику: он копируется целиком, переписки и контакты туда не входят.")
+            .setPositiveButton("Скопировать отчёт") { _, _ ->
+                // Сбор отчёта опрашивает Shizuku и службы: не в главном потоке
+                Toast.makeText(this, "Собираю отчёт…", Toast.LENGTH_SHORT).show()
+                Thread { try { DevReport.share(applicationContext) } catch (_: Exception) {} }.start()
+            }
+            .setNegativeButton("Закрыть", null).show()
     }
 
     private fun simpleUi() = getSharedPreferences("assistant_prefs", MODE_PRIVATE).getBoolean("simple_ui", true)
