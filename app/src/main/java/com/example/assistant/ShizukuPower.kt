@@ -23,6 +23,9 @@ object ShizukuPower {
         add("android.permission.READ_PHONE_STATE")
         add("android.permission.READ_CALENDAR")
         add("android.permission.WRITE_CALENDAR")
+        add("android.permission.CAMERA")
+        add("android.permission.ACCESS_FINE_LOCATION")
+        add("android.permission.ACCESS_COARSE_LOCATION")
         if (Build.VERSION.SDK_INT >= 33) {
             add("android.permission.POST_NOTIFICATIONS")
             add("android.permission.READ_MEDIA_AUDIO")
@@ -40,6 +43,7 @@ object ShizukuPower {
         add("GET_USAGE_STATS" to "История использования приложений")
         add("WRITE_SETTINGS" to "Изменение системных настроек")
         add("SYSTEM_ALERT_WINDOW" to "Поверх других окон")
+        if (Build.VERSION.SDK_INT >= 31) add("SCHEDULE_EXACT_ALARM" to "Точные будильники и напоминания")
         if (Build.VERSION.SDK_INT >= 34) add("USE_FULL_SCREEN_INTENT" to "Окно поверх блокировки по расписанию")
         // MIUI/HyperOS: свои запреты — «Всплывающие окна в фоне» и «Показ на экране блокировки»
         if (Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")) {

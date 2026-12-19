@@ -67,6 +67,36 @@ jobs:
           gradle assembleDebug --stacktrace --info 2>&1 | tee gradle-build.log
           exit ${PIPESTATUS[0]}
 
+      - name: Lint report
+        continue-on-error: true
+        shell: bash
+        run: |
+          gradle lintDebug --console=plain > gradle-lint.log 2>&1 || tail -40 gradle-lint.log
+          f=app/build/reports/lint-results-debug.xml
+          [ -f "$f" ] || { echo "LINT| no report"; exit 0; }
+          python3 - "$f" <<'PY'
+          import sys, collections, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          keep = {"NewApi", "MissingPermission", "UnspecifiedRegisterReceiverFlag", "WrongConstant", "ScheduleExactAlarm",
+                  "ForegroundServicePermission", "ForegroundServiceType", "MissingClass", "Instantiatable", "RestrictedApi",
+                  "InlinedApi", "WrongThread", "Range", "DefaultLocale", "StaticFieldLeak", "LaunchActivityFromNotification",
+                  "UnsafeImplicitIntentLaunch", "UnspecifiedImmutableFlag", "MutableImplicitPendingIntent", "SupportAnnotationUsage",
+                  "QueryPermissionsNeeded", "ProtectedPermissions", "CommitPrefEdits", "DiscouragedPrivateApi", "SoonBlockedPrivateApi"}
+          counts = collections.Counter(); rows = []
+          for i in root.iter("issue"):
+              sev, iid = i.get("severity"), i.get("id")
+              counts[(sev, iid)] += 1
+              if sev in ("Error", "Fatal") or iid in keep:
+                  loc = i.find("location")
+                  f = (loc.get("file", "") if loc is not None else "").split("/src/main/")[-1]
+                  line = loc.get("line", "") if loc is not None else ""
+                  rows.append(f"LINT| {sev} {iid} {f}:{line} {i.get('message', '').replace(chr(10), ' ')[:260]}")
+          for (sev, iid), n in sorted(counts.items(), key=lambda x: -x[1]):
+              print(f"LINTC| {sev} {iid} {n}")
+          for r in rows[:400]:
+              print(r)
+          PY
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

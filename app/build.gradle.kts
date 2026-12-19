@@ -32,6 +32,14 @@ android {
 
     buildFeatures { buildConfig = true }
 
+    // Статический поиск ошибок (CI печатает отчёт в лог, сборку не валит)
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+        xmlReport = true
+        htmlReport = false
+    }
+
     // Модель весит около 130 МБ и почти не сжимается — не тратим время на упаковку
     androidResources { noCompress += listOf("onnx") }
 
