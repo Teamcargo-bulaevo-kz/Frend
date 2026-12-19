@@ -163,11 +163,11 @@ class WakeWordService : Service() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
                 Log.e(TAG, "Не удалось запустить сервис фонового прослушивания", e)
-                Toast.makeText(
-                    context.applicationContext,
-                    "Не удалось запустить прослушивание: ${e.javaClass.simpleName}",
-                    Toast.LENGTH_LONG
-                ).show()
+                // Вызов может прийти из фонового потока (команда «режим эконом»): тост только в главном
+                val app = context.applicationContext
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(app, "Не удалось запустить прослушивание: ${e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }

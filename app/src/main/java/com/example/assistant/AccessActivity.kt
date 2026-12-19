@@ -33,8 +33,10 @@ class AccessActivity : KitActivity() {
     /** Доступ, который запрашивали последним: после возврата скажем, получилось ли. */
     private var asked: String? = null
     private var busy = false
+    private var built = false
 
     override fun build() {
+        built = true
         val granted = AccessCheck.grantedSet(this)
         val shizuku = AccessCheck.shizukuReady(this)
 
@@ -191,7 +193,7 @@ class AccessActivity : KitActivity() {
             val a = Access.byId(id)
             if (a != null && AccessCheck.granted(this, id)) toast("«${a.title}»: выдано")
         }
-        if (::content.isInitialized) rebuild()
+        if (built) rebuild()
     }
 
     private fun grantAll() {

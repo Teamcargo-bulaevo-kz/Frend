@@ -808,6 +808,19 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.emptySubtitle)?.text = Welcome.subtitle(hour, personal)
             box.removeAllViews()
             val dp = resources.displayMetrics.density
+            // Не хватает доступов для основного: первой кнопкой, чтобы не гадать, почему что-то не работает
+            val missing = withContext(Dispatchers.Default) { try { Access.items.filter { it.main && !AccessCheck.granted(applicationContext, it.id) } } catch (_: Exception) { emptyList() } }
+            if (missing.isNotEmpty()) box.addView(TextView(this@MainActivity).apply {
+                text = "🔐  Выдать доступы: " + missing.take(3).joinToString(", ") { it.title.lowercase() } + if (missing.size > 3) " и ещё ${missing.size - 3}" else ""
+                textSize = 14.5f
+                setTextColor(ContextCompat.getColor(context, R.color.chat_accent))
+                setBackgroundResource(R.drawable.chip_bg)
+                setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (8 * dp).toInt(); gravity = android.view.Gravity.CENTER_HORIZONTAL }
+                setOnClickListener { startActivity(AccessActivity.intent(this@MainActivity)) }
+            })
             list.forEachIndexed { i, text ->
                 box.addView(TextView(this@MainActivity).apply {
                     this.text = text

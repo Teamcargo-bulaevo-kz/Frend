@@ -619,3 +619,14 @@ This file is the persistent handoff point for every work session on this reposit
 - `MessageAdapter.simple`, prefs `simple_ui` (по умолчанию true), `MainActivity.applyLook`, сокращённая быстрая панель; полоска `R.id.nowBar` обновляется раз в 1,5 с, пока чат на экране.
 - `Modes.looks`, группа «Вид чата» в `ModePicker`, переключатель в разделе «Внешний вид».
 Тесты: `ContextGateTest`. На телефоне НЕ проверялось.
+
+## 2026-12-19 — Claude: доступы, журнал падений, исправления (1.79)
+- `Access` (чистый): каталог доступов (`main`, `features`, `shizukuOnly`), `summary`, `split`, `idForMessage` (ответ с «нужен/нет доступа/разреши…» плюс маркер доступа).
+- `AccessCheck`: проверка каждого доступа по SDK, `settingsIntent` с запасным переходом в карточку приложения, команды Shizuku (все проходят `ShellPolicy.isControl`), `grantByShizuku`.
+- `AccessActivity` (KitActivity): разделы, выдача по одному, «выдать всё» с отчётом, `EXTRA_FOCUS`.
+- `HubActivity`: `Tile.needs`, замок и диалог; «Главное» и «Настройки» ведут на доступы. Боковая панель `accessDrawer`, пункт в настройках, `access_open` в `FeatureCommands` и `features.tsv`.
+- `AnswerMeta.ACCESS_PREFIX`: кнопка «🔐 Выдать» под ответом о нехватке доступа; `MainActivity.buildSuggestions`: кнопка доступов в пустом чате.
+- `CrashLog`: обработчик необработанных исключений пишет `last_crash.txt` и историю 5 падений; диалог в `MainActivity`, раздел в `DevReport`.
+- Исправления: `MusicActions.startPlayback` (защищённый старт FGS), `FrendWidget` (PendingIntent вместо старта Activity из приёмника), `Gestures.onShake`, тост в `WakeWordService.startService` через главный поток, `GravityCompat`, `app:tint`. `ShizukuPower`: камера, геопозиция, `SCHEDULE_EXACT_ALARM`.
+- CI: шаг «Lint report» (не роняет сборку).
+Тесты: `AccessTest`. На телефоне НЕ проверялось.
