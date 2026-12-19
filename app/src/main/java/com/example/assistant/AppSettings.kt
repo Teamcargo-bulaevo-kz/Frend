@@ -130,6 +130,8 @@ class AssistantApp : android.app.Application() {
         MusicSettings.init(this)
         PlayLog.init(this)
         registerActivityLifecycleCallbacks(AppState)
+        // Автокопия раз в неделю (если включена): сама решает, пора ли
+        try { AutoBackup.maybeRun(this) } catch (_: Exception) {}
     }
 }
 

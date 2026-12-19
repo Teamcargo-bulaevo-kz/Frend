@@ -154,6 +154,7 @@ object PowerMode {
     /** Поставили на зарядку внутри окна, а обработки ещё не было — начать. */
     fun onCharging(c: Context) {
         val app = c.applicationContext
+        try { AutoBackup.maybeRun(app) } catch (_: Exception) {}
         if ((processingOn(app) || NightTrainer.auto(app)) && inWindowNow(app) && !doneThisWindow(app) && !NightTrainer.running)
             NightTrainer.autoRun(app) {}
     }

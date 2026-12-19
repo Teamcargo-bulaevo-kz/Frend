@@ -26,6 +26,7 @@ object ShizukuPower {
         add("android.permission.CAMERA")
         add("android.permission.ACCESS_FINE_LOCATION")
         add("android.permission.ACCESS_COARSE_LOCATION")
+        if (Build.VERSION.SDK_INT >= 29) add("android.permission.ACCESS_BACKGROUND_LOCATION")   // места: приход и уход в фоне
         if (Build.VERSION.SDK_INT >= 33) {
             add("android.permission.POST_NOTIFICATIONS")
             add("android.permission.READ_MEDIA_AUDIO")

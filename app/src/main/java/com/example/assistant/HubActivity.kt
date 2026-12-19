@@ -27,6 +27,9 @@ class HubActivity : KitActivity() {
     private fun groups(): List<Pair<String, List<Tile>>> = listOf(
         "Главное" to listOfNotNull(
             mainMissing().takeIf { it > 0 }?.let { n -> Tile("🔐", "Доступы: не хватает $n", "разрешения доступ shizuku") { startActivity(AccessActivity.intent(this)) } },
+            healthProblems().takeIf { it > 0 }?.let { n -> Tile("🩺", "Проверка: проблем $n", "диагностика исправить ошибки") { open(HealthActivity::class.java) } },
+            Tile("☀️", if (DayBrief.isEvening(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))) "Итоги дня" else "Сводка дня", "утро вечер брифинг планы погода") { run(DayBrief.COMMAND) },
+            Tile("📬", "Что я пропустил", "уведомления сообщения пропущенные") { run("что я пропустил") },
             Tile("⚡", "Режимы: ${Modes.powerShort(PowerMode.chosen(this))}", "питание энергия эконом максимум мозг офлайн онлайн глубина ответа быстро глубоко") { ModePicker.show(this) { rebuild() } },
             Tile("🗣", "Разговор голосом", "диалог микрофон", needs = "mic") { WakeWordService.startDialog(this); finish() },
             Tile("📝", "Заметки и память", "запиши факт база знаний") { open(NotesActivity::class.java) },
@@ -92,7 +95,11 @@ class HubActivity : KitActivity() {
             Tile("🔐", "Доступы и разрешения", "разрешения доступ shizuku шизуку права микрофон камера") { startActivity(AccessActivity.intent(this)) },
             Tile("⚙️", "Все настройки", "параметры голос энергия разрешения") { open(SettingsActivity::class.java) },
             Tile("🏠", "Домашний экран Frend", "рабочий стол лаунчер вторая ос приложения") { open(HomeActivity::class.java) },
-            Tile("👋", "Жесты и виджет", "встряхнуть перевернуть экраном вниз виджет") { gestures() }
+            Tile("👋", "Жесты и виджет", "встряхнуть перевернуть экраном вниз виджет") { gestures() },
+            Tile("📍", "Места", "дом работа геопозиция напомни когда приду", needs = "location") { open(PlacesActivity::class.java) },
+            Tile("🩺", "Проверка: всё ли работает", "диагностика здоровье ошибки") { open(HealthActivity::class.java) },
+            Tile("💾", "Место и автокопия", "кэш очистить резервная копия бэкап хранилище") { open(StorageActivity::class.java) },
+            Tile("🚀", "Первая настройка", "мастер онбординг начать") { open(SetupActivity::class.java) }
         )
     )
 
@@ -185,6 +192,13 @@ class HubActivity : KitActivity() {
     private var granted: Set<String> = emptySet()
 
     private fun mainMissing() = Access.items.count { it.main && it.id !in granted }
+
+    /** Сколько проверок провалилось в последней «Проверке» (если она была не раньше недели назад). */
+    private fun healthProblems(): Int {
+        val (list, at) = HealthCheck.last(this) ?: return 0
+        if (System.currentTimeMillis() - at > 7 * 86_400_000L) return 0
+        return list.count { it.level == HealthCheck.FAIL }
+    }
 
     /** Функции не хватает доступа: объяснить, что он даёт, и предложить выдать (или всё равно открыть). */
     private fun askAccess(t: Tile) {

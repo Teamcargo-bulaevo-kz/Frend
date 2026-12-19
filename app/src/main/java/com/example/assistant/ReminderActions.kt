@@ -131,6 +131,9 @@ object ReminderActions {
 
     // ---------------------------------------------------------------- хранение
 
+    /** Напоминания (время, текст) — для сводки дня. */
+    fun items(context: Context): List<Pair<Long, String>> = load(context).map { it.at to it.text }.sortedBy { it.first }
+
     private fun load(context: Context): List<Reminder> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
         return try {

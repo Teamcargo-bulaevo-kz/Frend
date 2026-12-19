@@ -48,6 +48,7 @@
     <!-- Имя домашней сети Wi-Fi для ситуаций («пришёл домой»): Android отдаёт его только с этим разрешением -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Умная камера: распознавание предметов на видео (ML Kit на телефоне) и вопросы про кадр -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -115,6 +116,10 @@
         <activity android:name=".AppsActivity" android:exported="false" android:label="Приложения" />
         <activity android:name=".HubActivity" android:exported="false" android:label="Меню" />
         <activity android:name=".AccessActivity" android:exported="false" android:label="Доступы и разрешения" />
+        <activity android:name=".SetupActivity" android:exported="false" android:label="Первая настройка" />
+        <activity android:name=".HealthActivity" android:exported="false" android:label="Проверка Frend" />
+        <activity android:name=".StorageActivity" android:exported="false" android:label="Место на телефоне" />
+        <activity android:name=".PlacesActivity" android:exported="false" android:label="Места" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги" />
         <activity android:name=".ReaderActivity" android:exported="false" android:label="Чтение" />
         <!-- «Поделиться → Frend» и «Frend» в меню выделенного текста -->
@@ -368,6 +373,10 @@
 
         <receiver
             android:name=".SituationReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".MissedReceiver"
             android:exported="false" />
 
         <service

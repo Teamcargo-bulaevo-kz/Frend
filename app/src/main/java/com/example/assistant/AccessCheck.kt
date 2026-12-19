@@ -34,6 +34,7 @@ object AccessCheck {
         "calendar" -> listOf("android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR")
         "bluetooth" -> if (Build.VERSION.SDK_INT >= 31) listOf("android.permission.BLUETOOTH_CONNECT") else emptyList()
         "location" -> listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")
+        "location_bg" -> if (Build.VERSION.SDK_INT >= 29) listOf("android.permission.ACCESS_BACKGROUND_LOCATION") else emptyList()
         "files" -> if (Build.VERSION.SDK_INT < 30) listOf("android.permission.READ_EXTERNAL_STORAGE") else emptyList()
         else -> emptyList()
     }
@@ -66,6 +67,8 @@ object AccessCheck {
             "alarms" -> Build.VERSION.SDK_INT < 31 || (c.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
             "battery" -> (c.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(c.packageName)
             "secure" -> has(c, "android.permission.WRITE_SECURE_SETTINGS")
+            // В фоне имеет смысл только вместе с обычной геопозицией
+            "location_bg" -> granted(c, "location") && runtimePerms(id).all { has(c, it) }
             else -> runtimePerms(id).all { has(c, it) }
         }
     } catch (_: Exception) { false }
@@ -75,7 +78,9 @@ object AccessCheck {
 
     /** Доступ выдаётся экраном настроек (а не системным окошком «Разрешить?»). */
     fun bySettings(id: String): Boolean = id in setOf("accessibility", "notif_read", "usage", "overlay", "write_settings", "alarms", "battery") ||
-        (id == "files" && Build.VERSION.SDK_INT >= 30)
+        (id == "files" && Build.VERSION.SDK_INT >= 30) ||
+        // Android 11+: «Разрешить всегда» выбирается только на странице разрешения приложения
+        (id == "location_bg" && Build.VERSION.SDK_INT >= 30)
 
     /** Экран настроек, где пользователь включает доступ сам. */
     fun settingsIntent(c: Context, id: String): Intent {
@@ -111,6 +116,7 @@ object AccessCheck {
             "battery" -> listOf("cmd deviceidle whitelist +$p")
             "notif_read" -> listOf("cmd notification allow_listener $p/${NotificationReader::class.java.name}")
             "secure" -> listOf("pm grant $p android.permission.WRITE_SECURE_SETTINGS")
+            "location_bg" -> (runtimePerms("location") + runtimePerms(id)).map { "pm grant $p $it" }
             else -> runtimePerms(id).map { "pm grant $p $it" }
         }
     }

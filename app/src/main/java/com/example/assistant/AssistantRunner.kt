@@ -34,6 +34,9 @@ object AssistantRunner {
             try {
                 val started = System.currentTimeMillis()
                 val repo = AssistantRepository(app, BuildConfig.GROQ_API_KEY)
+                // Быстрый голос: первая фраза звучит, пока модель дописывает ответ
+                val main = android.os.Handler(android.os.Looper.getMainLooper())
+                repo.onEarlySpeech = { first -> main.post { Speaker.speakEarly(app, first) } }
                 val answer = try {
                     repo.handle(text, fromVoice = true)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -44,7 +47,7 @@ object AssistantRunner {
                 ChatHistory.append(app, "assistant", answer, chatId, repo.lastMeta(answer, System.currentTimeMillis() - started))
                 ChatHistory.onChanged?.invoke()
                 // Голосовая команда вне экрана чата: отвечаем голосом
-                Speaker.speak(app, answer)
+                Speaker.speakFollowing(app, answer, repo.spokenEarly)
                 onDone(answer)
             } finally {
                 synchronized(this@AssistantRunner) {

@@ -24,7 +24,7 @@ object AnswerMeta {
         "assoc_new" to "новая ассоциация", "model" to "модель", "feature" to "команда", "visual" to "наглядно", "schedule" to "расписание",
         "agent" to "управление экраном", "question" to "состояние телефона", "music" to "музыка", "screen" to "экран", "offline" to "офлайн",
         "guess" to "уточнение", "capability" to "приложение", "connect" to "своё приложение", "scenario" to "сценарий", "apps" to "приложения",
-        "goal" to "задача на обучение"
+        "goal" to "задача на обучение", "cache" to "из памяти"
     )
 
     fun routeLabel(route: String): String = routes[route] ?: route.ifBlank { "модель" }
@@ -84,6 +84,8 @@ object AnswerMeta {
             if (plain.length > 700) out += "Короче" to "скажи то же самое короче, в 3–4 предложениях"
             else if (plain.length in 60..700) out += "Подробнее" to "расскажи подробнее"
         }
+        // Ответ из памяти: можно спросить модель заново
+        if (route == "cache") out.add(0, "🔄 Свежий ответ" to AnswerCache.FRESH_PREFIX + effective)
         val res = out.distinctBy { it.second }
         // Догадка без модели: кнопка «Не то» сразу перепроверяет просьбу моделью
         if (!failed && route in guessRoutes) return res.take(2) + ("Не то" to "не то")

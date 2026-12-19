@@ -23,7 +23,10 @@ object ModePicker {
     fun setDepth(c: Context, d: String) = prefs(c).edit().putString("answer_depth", d.takeIf { it in Modes.depths } ?: Modes.NORMAL).apply()
 
     /** Подпись кнопки: «⚡ Обычный · 🧠 Авто · 💭 Обычно ▾». */
-    fun pill(c: Context): String = try { Modes.pill(PowerMode.chosen(c), PowerMode.current(c), OfflineBrain.mode(c), depth(c)) } catch (_: Exception) { "⚡ Режимы ▾" }
+    fun pill(c: Context): String = try {
+        val p = Modes.pill(PowerMode.chosen(c), PowerMode.current(c), OfflineBrain.mode(c), depth(c))
+        if (ModelBudget.blocked(c)) "⛔ $p" else p   // лимит модели кончился: видно сразу
+    } catch (_: Exception) { "⚡ Режимы ▾" }
 
     fun show(c: Context, onChanged: () -> Unit = {}) {
         val d = c.resources.displayMetrics.density
@@ -77,6 +80,16 @@ object ModePicker {
 
         header("🧠 Мозг")
         group(Modes.brains, { OfflineBrain.mode(c) }, { Modes.brainTitle(it) }, { Modes.brainDescribe(it) }) { OfflineBrain.setMode(c, it) }
+
+        // Лимит модели: сколько осталось, когда восстановится, экономия
+        box.addView(TextView(c).apply {
+            text = "📶 " + try { ModelBudget.describe(c) } catch (_: Exception) { "Лимит модели: пока нет данных." }
+            textSize = 12.5f; setTextColor(col(if (ModelBudget.tight(c)) R.color.chat_accent else R.color.chat_text_dim)); setPadding(dp(4), dp(2), dp(4), dp(4))
+        })
+        if (ModelBudget.blocked(c)) box.addView(TextView(c).apply {
+            text = "Попробовать модель снова ›"; textSize = 13.5f; setTextColor(col(R.color.chat_accent)); setPadding(dp(4), dp(2), dp(4), dp(6))
+            setOnClickListener { ModelBudget.unblock(c); text = "Хорошо: следующий вопрос пойдёт к модели." }
+        })
 
         header("💭 Глубина ответа")
         group(Modes.depths, { depth(c) }, { Modes.depthTitle(it) }, { Modes.depthDescribe(it) }) { setDepth(c, it) }

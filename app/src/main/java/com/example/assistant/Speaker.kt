@@ -55,6 +55,16 @@ object Speaker {
     private fun markStart() { speakingSince = System.currentTimeMillis() }
     private fun markEnd() { speakingSince = 0L; lastEnd = System.currentTimeMillis() }
 
+    /** Фразы в очереди синтезатора: пока хоть одна не договорена, «говорю» (первая фраза + остаток ответа). */
+    private val queued = java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var seq = 0
+    private fun nextId() = "assistant-${++seq}"
+
+    private fun finished(id: String?) {
+        if (id != null) queued.remove(id)
+        if (queued.isEmpty()) markEnd()
+    }
+
     fun enabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
 
@@ -111,10 +121,10 @@ object Speaker {
                     } catch (_: Exception) {}
                     created.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) { markStart() }
-                        override fun onDone(utteranceId: String?) { markEnd() }
+                        override fun onDone(utteranceId: String?) { finished(utteranceId) }
                         @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) { markEnd() }
-                        override fun onStop(utteranceId: String?, interrupted: Boolean) { markEnd() }
+                        override fun onError(utteranceId: String?) { finished(utteranceId) }
+                        override fun onStop(utteranceId: String?, interrupted: Boolean) { finished(utteranceId) }
                     })
                     ready = true
                     val todo = ArrayList(waiting)
@@ -190,8 +200,49 @@ object Speaker {
         expectedMs = estimateMs(spoken, rate(context))
         markStart()
         // «ё», ударения, сокращения и паузы — только для синтезатора (currentText остаётся как есть: по нему отсеивается эхо)
-        val voiced = if (natural(context)) try { Prosody.prepare(spoken, stressMarks(context)) } catch (_: Exception) { spoken } else spoken
-        ensure(context) { if (it.speak(voiced, TextToSpeech.QUEUE_FLUSH, Bundle(), "assistant") == TextToSpeech.ERROR) markEnd() }
+        val voiced = voiced(context, spoken)
+        val id = nextId()
+        queued.clear(); queued.add(id)
+        ensure(context) { if (it.speak(voiced, TextToSpeech.QUEUE_FLUSH, Bundle(), id) == TextToSpeech.ERROR) finished(id) }
+    }
+
+    private fun voiced(context: Context, spoken: String): String =
+        if (natural(context)) try { Prosody.prepare(spoken, stressMarks(context)) } catch (_: Exception) { spoken } else spoken
+
+    /** Быстрый голос включён (по умолчанию да): первая фраза ответа звучит, пока модель дописывает остальное. */
+    fun fast(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("voice_fast", true)
+    fun setFast(context: Context, on: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("voice_fast", on).apply()
+
+    /** Первая фраза ответа, сказанная заранее (её же потом не повторяем). */
+    fun speakEarly(context: Context, sentence: String) {
+        val spoken = clean(sentence)
+        if (spoken.isEmpty()) return
+        currentText = spoken
+        expectedMs = estimateMs(spoken, rate(context))
+        markStart()
+        val id = nextId()
+        queued.clear(); queued.add(id)
+        val v = voiced(context, spoken)
+        ensure(context) { if (it.speak(v, TextToSpeech.QUEUE_FLUSH, Bundle(), id) == TextToSpeech.ERROR) finished(id) }
+    }
+
+    /**
+     * Договорить ответ после первой фразы: остаток встаёт в очередь сразу за ней.
+     * Если ответ начался не так, как уже сказано (перепроверка, схема), он звучит заново целиком.
+     */
+    fun speakFollowing(context: Context, answer: String, early: String?) {
+        if (early.isNullOrBlank()) { speak(context, answer); return }
+        val full = if (brief(context)) SpeechText.brief(answer) else clean(answer)
+        val rest = EarlySpeech.remainder(full, clean(early))
+        if (rest == null) { speak(context, answer); return }
+        if (rest.isEmpty() || rest.none { it.isLetterOrDigit() }) return
+        currentText = (currentText + " " + rest).trim()
+        expectedMs = estimateMs(rest, rate(context)) + 4000L
+        markStart()
+        val id = nextId()
+        queued.add(id)
+        val v = voiced(context, rest)
+        ensure(context) { if (it.speak(v, TextToSpeech.QUEUE_ADD, Bundle(), id) == TextToSpeech.ERROR) finished(id) }
     }
 
     /** Короткая проверка голоса в настройках. */
@@ -202,6 +253,7 @@ object Speaker {
 
     @Synchronized
     fun stop() {
+        queued.clear()
         markEnd()
         tts?.stop()
         waiting.clear()

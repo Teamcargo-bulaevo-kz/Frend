@@ -150,9 +150,16 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     private fun selfCheckOn() = context.getSharedPreferences("assistant_prefs", android.content.Context.MODE_PRIVATE).getBoolean("self_check", true)
     private fun contextOn() = context.getSharedPreferences("assistant_prefs", android.content.Context.MODE_PRIVATE).getBoolean("context_on", true)
 
+    /** Быстрый голос: сюда приходит первая фраза ответа модели, пока остальное ещё пишется. */
+    var onEarlySpeech: ((String) -> Unit)? = null
+    /** Первая фраза, которая уже прозвучала заранее (для [Speaker.speakFollowing]). */
+    @Volatile var spokenEarly: String? = null
+        private set
+
     suspend fun handle(prompt: String, fromVoice: Boolean = false): String {
         currentPrompt = prompt
         metaValid = false
+        spokenEarly = null
         // Игра: ответ уходит в неё («хватит» — выйти)
         try { playGame(prompt) } catch (_: Exception) { null }?.let { return it }
         // Книги: «почитай книгу», «стоп чтение», «о чём эта глава», вопросы по книге
@@ -439,7 +446,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         )
     } catch (_: Exception) { ContextGate.Now() }
 
-    private fun modelOnline() = OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank()
+    private fun modelOnline() = OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank() && !ModelBudget.blocked(context)
 
     private suspend fun askModel(system: String, user: String, maxTokens: Int): String? = if (!modelOnline()) null else try {
         val messages = JSONArray()
@@ -606,6 +613,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             ScheduledCommands.parse(prompt)?.let { because("schedule", "«${it.command}»"); return ScheduledCommands.add(context, it.command, it.at, it.daily) }
         }
 
+        // Места: «запомни это место как дом», «когда приду домой, напомни …», «когда уйду с работы, включи …»
+        Places.parse(prompt)?.let { cmd ->
+            because("feature", "места")
+            return withContext(Dispatchers.IO) { Places.run(context, cmd) }
+        }
         // Идёт управление экраном (лента роликов): «дальше» — следующий ролик сразу, «стоп» — закончить
         if (ScreenAgent.running) {
             val t = TextMatch.normalize(prompt)
@@ -710,12 +722,23 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         askGuess(prompt, offline = OfflineBrain.mode(context) == "offline" || BuildConfig.GROQ_API_KEY.isBlank())?.let { because("guess"); return it }
 
         if (OfflineBrain.mode(context) == "offline") { because("offline"); return offlineAnswer(prompt) }
+        // Лимит модели закончился: не ждём заведомо неудачный запрос, отвечаем сами
+        if (ModelBudget.blocked(context)) {
+            because("offline", "лимит модели")
+            AnswerCache.get(context, prompt)?.let { e -> because("cache", "ответ от ${AnswerCache.ago(e.at, System.currentTimeMillis())}"); return e.answer }
+            return offlineAnswer(prompt, ModelBudget.describe(context).substringBefore(" Сегодня"))
+        }
         because("model")
         return modelAnswer(prompt, normalized, fromVoice)
     }
 
     /** Ответ модели: с повтором при коротком лимите и запасным офлайн-ответом. */
     private suspend fun modelAnswer(prompt: String, normalized: String, fromVoice: Boolean): String {
+        // Тот же вопрос недавно уже задавали: ответ из памяти, лимит не тратится (продолжения разговора — всегда модели)
+        if (followNote == null) try { AnswerCache.get(context, prompt) } catch (_: Exception) { null }?.let { e ->
+            because("cache", "ответ от ${AnswerCache.ago(e.at, System.currentTimeMillis())}")
+            return e.answer
+        }
         return try {
             val answer = try {
                 askModel(prompt, normalized, fromVoice)
@@ -728,6 +751,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 kotlinx.coroutines.delay(wait + 500)
                 askModel(prompt, normalized, fromVoice)
             }
+            if (followNote == null && toolsUsed.isEmpty() && route == "model") try { AnswerCache.remember(context, prompt, answer) } catch (_: Exception) {}
             answer.also { summarizeInBackground() }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -808,121 +832,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     }
 
     /** Действие новых функций по ключу [FeatureCommands]. */
-    private suspend fun runFeature(key: String): String {
-        fun open(c: Class<*>, title: String, extra: (android.content.Intent) -> Unit = {}): String {
-            val i = android.content.Intent(context, c).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            extra(i)
-            return if (PhoneActions.launch(context, i)) "Открываю: $title" else "Не получилось открыть «$title»"
-        }
-        return when (key) {
-            "open_experience" -> open(LearningActivity::class.java, "опыт") { it.putExtra("tab", 3) }
-            "open_home" -> open(HomeActivity::class.java, "домашний экран Frend")
-            "habits_list" -> {
-                val h = withContext(Dispatchers.IO) { Experience.habits(Experience.episodes(context), System.currentTimeMillis()) }
-                if (h.isEmpty()) "Привычек пока не вижу: нужно хотя бы 4 дня одинаковых просьб примерно в одно время."
-                else "Твои привычки:\n" + h.take(8).joinToString("\n") { "• «${it.prompt}» около ${Experience.hhmm(it.minuteOfDay)}" + (if (it.weekdaysOnly) " по будням" else "") + " (${it.days} дн.)" } +
-                    "\nСделать какую-то сам каждый день — «Обучение → Опыт»."
-            }
-            "weekly_report" -> withContext(Dispatchers.IO) { WeeklyReport.make(context) }
-            "power_eco", "power_normal", "power_max" -> withContext(Dispatchers.Main) {
-                PowerMode.set(context, when (key) { "power_eco" -> PowerMode.ECO; "power_max" -> PowerMode.MAX; else -> PowerMode.NORMAL })
-                "Включил режим «${PowerMode.title(PowerMode.chosen(context))}»: ${PowerMode.describe(PowerMode.chosen(context))}."
-            }
-            "power_status" -> PowerMode.status(context)
-            "depth_deep", "depth_fast", "depth_normal" -> {
-                ModePicker.setDepth(context, when (key) { "depth_deep" -> Modes.DEEP; "depth_fast" -> Modes.FAST; else -> Modes.NORMAL })
-                val d = ModePicker.depth(context)
-                "Глубина ответа: «${Modes.depthTitle(d)}» — ${Modes.depthDescribe(d)}."
-            }
-            "access_open" -> withContext(Dispatchers.Main) {
-                PhoneActions.launch(context, AccessActivity.intent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                Access.summary(AccessCheck.grantedSet(context)) + " Открыл «Доступы и разрешения»: там видно, что каждое даёт, и кнопка «Разрешить»."
-            }
-            "modes_open" -> withContext(Dispatchers.Main) {
-                val i = android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra(MainActivity.EXTRA_MODES, true)
-                PhoneActions.launch(context, i)
-                "Режимы сейчас: " + ModePicker.pill(context).removeSuffix(" ▾") + ". Открыл выбор."
-            }
-            "open_draw" -> withContext(Dispatchers.Main) {
-                context.startActivity(DrawActivity.intent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                "Открыл холст: рисуй пальцем. «🤖 Что это?» — угадаю рисунок, «✍️ Распознай и реши» — прочитаю написанное и решу пример."
-            }
-            "camera_live", "camera_describe", "camera_read" -> withContext(Dispatchers.Main) {
-                context.startActivity(CameraActivity.intent(context, when (key) { "camera_describe" -> "describe"; "camera_read" -> "read"; else -> null })
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                when (key) {
-                    "camera_describe" -> "Открываю камеру — наведи на то, что хочешь показать, сейчас скажу, что вижу."
-                    "camera_read" -> "Открываю камеру — наведи на текст, прочитаю."
-                    else -> "Открываю умную камеру: предметы подписываются прямо на видео. «🗣» — озвучивать, «🔍» — что это, «📖» — прочитать текст."
-                }
-            }
-            "process_now" -> withContext(Dispatchers.IO) {
-                val lines = Experience.sleep(context) + PhoneCapabilities.scan(context)
-                "Обработал опыт и память:\n" + lines.joinToString("\n") { "• $it" } + "\nПолная обработка с разбором ошибок — в разрешённое время (" +
-                    PowerMode.window(context).let { (f, t) -> "${PowerMode.hhmm(f)}–${PowerMode.hhmm(t)}" } + ")."
-            }
-            "backup_now" -> withContext(Dispatchers.IO) {
-                val (f, what) = Backup.export(context)
-                "Сохранил всё выученное в файл «${f.name}» (${f.parentFile?.name}): $what. Восстановить: Настройки → Самообучение → «Восстановить из копии»."
-            }
-            "context_now" -> withContext(Dispatchers.IO) {
-                ContextSense.invalidate()
-                val s = ContextSense.current(context)
-                val d = ContextSense.describe(s).ifBlank { "ничего особенного не вижу" }
-                "Сейчас: $d." + (if (s.net == "wifi" && s.ssid.isBlank()) "\nИмя сети Wi-Fi не вижу — дай разрешение на местоположение (Настройки → Самообучение), чтобы я узнавал дом и работу." else "")
-            }
-            "situations_list" -> withContext(Dispatchers.IO) {
-                val rules = Situations.rules(context)
-                val learned = try { Observations.habits(context) } catch (_: Exception) { emptyList() }
-                val lines = rules.map { "• когда ${Observations.eventWords(it.event)} → «${it.command}» (" + (when (it.mode) { "auto" -> "делаю сам"; "ask" -> "спрашиваю"; else -> "выключено" }) + ")" } +
-                    learned.filter { h -> rules.none { it.event == h.event } }.take(5).map { "• заметил: когда ${Observations.eventWords(it.event)}, ты обычно «${it.command}» (${it.days} из ${it.eventDays} дн.)" }
-                if (lines.isEmpty()) "Ситуаций пока нет. Я замечаю, что ты делаешь после того, как подключаешь машину, наушники, зарядку или приходишь в свой Wi-Fi, — через несколько дней предложу делать это сам."
-                else "Ситуации:\n" + lines.joinToString("\n") + "\nНастроить — «Обучение → Опыт»."
-            }
-            "sleep_now" -> withContext(Dispatchers.IO) {
-                val lines = Experience.sleep(context) + PhoneCapabilities.scan(context)
-                "Разобрал опыт:\n" + lines.joinToString("\n") { "• $it" }
-            }
-            "explain_last" -> { because("feature", "explain_last"); Decisions.explain(Decisions.last) }
-            "night_start" -> NightTrainer.start(context)
-            "goals_list" -> LearningGoals.listText(context)
-            "goals_practice" -> {
-                if (LearningGoals.pending(context).isEmpty()) "Задач на обучение в очереди нет. Скажи: «научись …»."
-                else ScreenAgent.work(context, "🎓 Учусь") { LearningGoals.practice(context).joinToString("\n") }
-            }
-            "open_learning" -> open(LearningActivity::class.java, "обучение") { it.putExtra("tab", 0) }
-            "open_thoughts" -> open(LearningActivity::class.java, "мысли ассистента") { it.putExtra("tab", 2) }
-            "open_associations" -> open(LearningActivity::class.java, "ассоциации") { it.putExtra("tab", 1) }
-            "open_flows" -> open(PromptSkillsActivity::class.java, "схемы алгоритмов") { it.putExtra("tab", 2) }
-            "apps_learn_all" -> AppLearner.learnAll(context)
-            "apps_github" -> GitHubApps.sync(context)
-            "apps_list" -> appsAction("list", "")
-            "apps_learn_current" -> {
-                val svc = AssistantAccessibilityService.instance
-                val pkg = svc?.currentPackage().orEmpty()
-                if (svc == null || pkg.isBlank() || pkg == context.packageName) "Открой нужное приложение и скажи «Пятница, изучи это приложение»."
-                else AppLearner.learn(context, svc.currentAppLabel())
-            }
-            "agent_on" -> ScreenAgent.setMode(context, true)
-            "agent_off" -> ScreenAgent.setMode(context, false)
-            "scripts" -> ScreenAgent.manage(context, "мои сценарии") ?: ""
-            "record" -> ScreenRecorder.start(context, "")
-            "record_stop" -> ScreenRecorder.finish(context, null)
-            "scheduled" -> ScheduledCommands.list(context)
-            "scheduled_cancel_all" -> ScheduledCommands.cancel(context, "все")
-            "open_notes" -> open(NotesActivity::class.java, "заметки и память")
-            "open_explorer" -> open(ExplorerActivity::class.java, "проводник")
-            "open_hub" -> open(HubActivity::class.java, "меню возможностей")
-            "open_prompt" -> open(PromptSkillsActivity::class.java, "промпт и навыки")
-            "clarify_often" -> { PromptStore.setClarifyLevel(context, "often"); "Хорошо, буду уточнять чаще: если что-то неясно — сначала спрошу." }
-            "clarify_normal" -> { PromptStore.setClarifyLevel(context, "normal"); "Хорошо: переспрашиваю, только когда не уверен." }
-            "clarify_never" -> { PromptStore.setClarifyLevel(context, "never"); "Хорошо, без лишних вопросов: делаю самое вероятное и говорю, как понял. Перед необратимым всё равно спрошу." }
-            "visual_often" -> { PromptStore.setVisualLevel(context, "often"); "Буду показывать наглядно почти всегда." }
-            "visual_rare" -> { PromptStore.setVisualLevel(context, "rare"); "Схемы и диаграммы — только по просьбе." }
-            else -> "Не понял команду."
-        }
-    }
+    /** Команды функций — в [FeatureRunner] (вынесено из этого файла). */
+    private val features by lazy { FeatureRunner(context) { action, app -> appsAction(action, app) } }
+    private suspend fun runFeature(key: String): String = features.run(key)
 
     private suspend fun resolveCanonical(canonical: String, prompt: String): String? {
         FeatureCommands.parse(canonical)?.let { return runFeature(it) }
@@ -1150,11 +1062,21 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         }
         val tools = AppSettings.filterTools(context, if (commandMode) Tools.subset(groups, plan = multi) else Tools.compact)
 
+        // Лимит почти кончился: короче и проще, чтобы хватило на дольше
+        val tight = ModelBudget.tight(context)
+        val maxTok = Modes.maxTokens(ModePicker.depth(context), commandMode, AssistantPrompt.wantsVisual(prompt))
+        // Быстрый голос: первая законченная фраза звучит, пока модель дописывает остальное
+        val early = onEarlySpeech?.takeIf { Speaker.fast(context) }?.let { say ->
+            val splitter = EarlySpeech()
+            val cb: (String) -> Unit = { piece -> splitter.feed(piece)?.let { first -> spokenEarly = first; say(first) } }
+            cb
+        }
         return when (val result = client.sendConversation(
             messages, tools,
             // Глубина ответа из быстрого выбора режимов (Быстро / Обычно / Глубоко)
-            effort = Modes.effort(ModePicker.depth(context), commandMode),
-            maxTokens = Modes.maxTokens(ModePicker.depth(context), commandMode, AssistantPrompt.wantsVisual(prompt))
+            effort = if (tight) "low" else Modes.effort(ModePicker.depth(context), commandMode),
+            maxTokens = if (tight) minOf(maxTok, 700) else maxTok,
+            onText = early
         )) {
             is GroqResult.FinalText ->
                 if (Sanity.implausibleTemperature(result.text)) result.text + Sanity.WARNING else result.text

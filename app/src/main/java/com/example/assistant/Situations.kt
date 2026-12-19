@@ -147,6 +147,8 @@ class ContextMonitor : BroadcastReceiver() {
                 lastScan = System.currentTimeMillis()
                 thread { try { ActionWatcher.scan(appCtx) } catch (_: Exception) {} }
             }
+            // Места: пришёл или ушёл (сам решает, как часто смотреть геопозицию)
+            thread { try { Places.tick(appCtx) } catch (_: Exception) {} }
             handler.postDelayed(this, 10 * 60_000L)
         }
     }
@@ -160,6 +162,8 @@ class ContextMonitor : BroadcastReceiver() {
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
             addAction(android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
             addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_BATTERY_OKAY)
+            // Перерыв: экран выключен → разблокирован («что я пропустил»)
+            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(this, f, Context.RECEIVER_NOT_EXPORTED) else c.registerReceiver(this, f)
         wifi = wifiName(appCtx)
@@ -200,6 +204,8 @@ class ContextMonitor : BroadcastReceiver() {
             }
             Intent.ACTION_POWER_DISCONNECTED -> { Situations.onEvent(app, "charge_off"); Thread.sleep(2000); handler.post { PowerMode.apply(app) } }
             Intent.ACTION_BATTERY_LOW, Intent.ACTION_BATTERY_OKAY -> handler.post { PowerMode.apply(app) }
+            Intent.ACTION_SCREEN_OFF -> MissedWatch.onScreenOff(app)
+            Intent.ACTION_USER_PRESENT -> MissedWatch.onUserPresent(app)
             WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
                 Thread.sleep(1500) // имя сети появляется не сразу
                 ContextSense.invalidate()
@@ -207,8 +213,8 @@ class ContextMonitor : BroadcastReceiver() {
                 val before = wifi
                 if (now == before) return
                 wifi = now
-                if (now.isNotBlank()) Situations.onEvent(app, "wifi_on:$now")
-                else if (!before.isNullOrBlank()) Situations.onEvent(app, "wifi_off:$before")
+                if (now.isNotBlank()) { Situations.onEvent(app, "wifi_on:$now"); try { Places.onWifi(app, now) } catch (_: Exception) {} }
+                else if (!before.isNullOrBlank()) { Situations.onEvent(app, "wifi_off:$before"); try { Places.tick(app, force = true) } catch (_: Exception) {} }
             }
             android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> {
                 val next = (app.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).nextAlarmClock ?: return

@@ -201,6 +201,41 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.scheduledConfirm(this), arrayOf("auto", "ask")) { Prefs.setScheduledConfirm(this, it) }
         addAction("Запланированное", "Список, отмена и добавление") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) }
 
+        section("Каждый день", "Сводка утром и вечером, «что я пропустил», места, ответы из памяти и проверка, что всё работает")
+        val briefAt = DayBrief.scheduledAt(this)
+        addSwitch("Утренняя сводка", if (briefAt != null) "Каждый день в ${PowerMode.hhmm(briefAt)}: погода, дела, напоминания, что пропустил. Время — кнопкой ниже" else "Погода, дела, напоминания, что пропустил. Вечером «итоги дня» — по команде",
+            briefAt != null) { on ->
+            val msg = DayBrief.schedule(this, if (on) (DayBrief.scheduledAt(this) ?: 8 * 60) else null)
+            Toast.makeText(this, msg.take(140), Toast.LENGTH_SHORT).show()
+        }
+        addAction("🕗 Время сводки: ${briefAt?.let { PowerMode.hhmm(it) } ?: "выключена"}", "Нажми, чтобы выбрать время. «Сводка дня» и «итоги дня» работают и по команде") {
+            val m = DayBrief.scheduledAt(this) ?: 8 * 60
+            android.app.TimePickerDialog(this, { _, h, mm ->
+                Toast.makeText(this, DayBrief.schedule(this, h * 60 + mm).take(140), Toast.LENGTH_SHORT).show(); recreate()
+            }, m / 60, m % 60, true).show()
+        }
+        addSwitch("«Что я пропустил»", "Вернулся к телефону после перерыва — уведомление с пересказом важного из мессенджеров и звонков",
+            MissedWatch.on(this)) { MissedWatch.setOn(this, it) }
+        addSeek("Перерыв, после которого пересказывать", MissedWatch.minIdleMinutes(this), " мин", 5, 240) { MissedWatch.setMinIdle(this, it) }
+        addSwitch("Быстрый голос", "Начинать говорить первую фразу, пока ответ ещё пишется", Speaker.fast(this)) { Speaker.setFast(this, it) }
+        addSwitch("Ответы из памяти", "Тот же общий вопрос в течение недели — ответ без запроса к модели (экономит лимит). Под ответом кнопка «Свежий ответ». При малом лимите включается само",
+            prefs.getBoolean("answer_cache", true)) { AnswerCache.setOn(this, it) }
+        addAction("🗑 Забыть ответы из памяти", "Сохранено ответов: ${AnswerCache.count(this)}. Твои заметки, навыки и ассоциации не трогаются") {
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Забыть ответы из памяти?")
+                .setMessage("Удалятся только сохранённые ответы модели на общие вопросы.")
+                .setPositiveButton("Забыть") { _, _ -> AnswerCache.clear(this); recreate() }
+                .setNegativeButton("Отмена", null).show()
+        }
+        addAction("📶 Лимит модели", ModelBudget.describe(this)) {
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Лимит модели").setMessage(ModelBudget.describe(this))
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Попробовать модель снова") { _, _ -> ModelBudget.unblock(this); recreate() }.show()
+        }
+        addAction("📍 Места", "Дом, работа и свои места: напоминания «когда приду домой», действия при приходе и уходе") { startActivity(Intent(this, PlacesActivity::class.java)) }
+        addAction("🩺 Проверка: всё ли работает", HealthCheck.last(this)?.first?.let { HealthCheck.headline(it) } ?: "Доступы, голос, сеть, модель, служба — и кнопки «Исправить»") { startActivity(Intent(this, HealthActivity::class.java)) }
+        addAction("💾 Место и автокопия", "Сколько занимает Frend, очистка кэша без потери твоих данных, копия раз в неделю") { startActivity(Intent(this, StorageActivity::class.java)) }
+        addAction("🚀 Первая настройка", "Пошагово: Shizuku, доступы, голос, полезное") { startActivity(Intent(this, SetupActivity::class.java)) }
+
         section("Память, промпт и навыки", "Заметки, база знаний, свои указания модели, режимы, навыки и выученные фразы — каждое в своём экране.")
         addAction("Заметки и память", "Записи ассистента и твои: поиск, правка, удаление") { startActivity(Intent(this, NotesActivity::class.java)) }
         addAction("Промпт и навыки", "Мои указания, встроенные инструкции, режимы, навыки, выученное") { startActivity(Intent(this, PromptSkillsActivity::class.java)) }

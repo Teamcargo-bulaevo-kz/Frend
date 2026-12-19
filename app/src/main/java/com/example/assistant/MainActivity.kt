@@ -112,7 +112,8 @@ class MainActivity : AppCompatActivity() {
         repository = AssistantRepository(applicationContext, BuildConfig.GROQ_API_KEY)
         ScheduledCommands.rescheduleAll(applicationContext)
 
-        requestMediaPermissionIfNeeded()
+        // При первом запуске разрешения спрашивает «Первая настройка», не здесь
+        if (SetupActivity.done(this)) requestMediaPermissionIfNeeded()
         if (getSharedPreferences("assistant_prefs", MODE_PRIVATE).getBoolean("quick_access_enabled", true)) {
             AssistantService.start(this)
         }
@@ -145,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         adapter.onMeta = { m -> showWhy(m) }
         adapter.onChip = { p ->
             if (p.startsWith(AnswerMeta.ACCESS_PREFIX)) startActivity(AccessActivity.intent(this, p.removePrefix(AnswerMeta.ACCESS_PREFIX)))
+            else if (p.startsWith(AnswerCache.FRESH_PREFIX)) { if (!busy) { AnswerCache.skipNext = true; sendPrompt(p.removePrefix(AnswerCache.FRESH_PREFIX)) } }
             else if (!busy) sendPrompt(p)
         }
         setupSearch()
@@ -345,7 +347,8 @@ class MainActivity : AppCompatActivity() {
         visible = true
         applyLook()
         refreshModePill()
-        showCrashOnce()
+        // Падение в прошлый раз, первая настройка, проверка после обновления
+        ChatStartup.run(this, uiScope)
         nowHandler.removeCallbacks(nowTick)
         nowHandler.post(nowTick)
         handleExtras(intent)
@@ -707,19 +710,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Упали в прошлый раз: коротко сказать, что случилось, и дать скопировать отчёт для исправления. */
-    private fun showCrashOnce() {
-        val text = CrashLog.pending(this) ?: return
-        CrashLog.markSeen(this)
-        AlertDialog.Builder(this).setTitle("Frend упал в прошлый раз")
-            .setMessage(CrashLog.headline(text) + "\n\nЧтобы это исправить, отправь отчёт разработчику: он копируется целиком, переписки и контакты туда не входят.")
-            .setPositiveButton("Скопировать отчёт") { _, _ ->
-                // Сбор отчёта опрашивает Shizuku и службы: не в главном потоке
-                Toast.makeText(this, "Собираю отчёт…", Toast.LENGTH_SHORT).show()
-                Thread { try { DevReport.share(applicationContext) } catch (_: Exception) {} }.start()
-            }
-            .setNegativeButton("Закрыть", null).show()
-    }
-
     private fun simpleUi() = getSharedPreferences("assistant_prefs", MODE_PRIVATE).getBoolean("simple_ui", true)
 
     /** Применить вид чата (простой или подробный) без перезапуска. */
@@ -1001,6 +991,9 @@ class MainActivity : AppCompatActivity() {
         setControlsEnabled(false)
         val started = System.currentTimeMillis()
 
+        val voiced = fromVoice || Speaker.enabled(applicationContext)
+        val earlySay: (String) -> Unit = { first -> runOnUiThread { Speaker.speakEarly(applicationContext, first) } }
+        repository.onEarlySpeech = if (voiced) earlySay else null
         uiScope.launch {
             val answer = try {
                 repository.handle(text, fromVoice)
@@ -1012,7 +1005,7 @@ class MainActivity : AppCompatActivity() {
             // Спросили голосом — отвечаем голосом, даже если озвучка текстовых ответов выключена
             // Объяснение на доске по шагам сразу открываем окном: доска сама озвучивает шаги
             val board = VisualSpec.firstBoard(answer)
-            if (board == null && (fromVoice || Speaker.enabled(applicationContext))) Speaker.speak(applicationContext, answer)
+            if (board == null && voiced) Speaker.speakFollowing(applicationContext, answer, repository.spokenEarly)
             if (chatId == ChatHistory.currentId(applicationContext)) addAndFollow(saved.last(), force = true) else adapter.hideTyping()
             if (board != null && !isFinishing) {
                 if (fromVoice && !Speaker.enabled(applicationContext)) getSharedPreferences("assistant_prefs", MODE_PRIVATE).edit().putBoolean("board_voice", true).apply()

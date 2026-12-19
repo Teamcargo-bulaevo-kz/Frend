@@ -35,6 +35,8 @@ object Observations {
             "charge_off" -> "телефон снят с зарядки"
             "wifi_on" -> "подключился Wi-Fi «$v»"
             "wifi_off" -> "Wi-Fi «$v» отключился"
+            "place_in" -> "ты на месте «$v»"
+            "place_out" -> "ты уже не на месте «$v»"
             else -> e
         }
     }

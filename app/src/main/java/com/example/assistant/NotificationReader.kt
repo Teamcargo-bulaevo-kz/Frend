@@ -7,8 +7,6 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
-/** Одно уведомление, как его видит пользователь. */
-data class NoticeItem(val key: String, val app: String, val pkg: String, val title: String, val text: String, val at: Long)
 
 /**
  * Чтение уведомлений по просьбе: «что пришло», «прочитай уведомления», «что написали в Телеграме».

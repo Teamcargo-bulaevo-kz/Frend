@@ -68,9 +68,9 @@ object Backup {
     }
 
     /** Сохранить всё в zip. Возвращает файл и сколько чего сохранено. */
-    suspend fun export(c: Context): Pair<File, String> {
+    suspend fun export(c: Context, prefix: String = "frend-"): Pair<File, String> {
         val app = c.applicationContext
-        val out = File(outDir(app), "frend-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".zip")
+        val out = File(outDir(app), prefix + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".zip")
         var files = 0
         val notes = try { NoteDatabase.getInstance(app).noteDao().getAll() } catch (_: Exception) { emptyList() }
         ZipOutputStream(out.outputStream().buffered()).use { zip ->

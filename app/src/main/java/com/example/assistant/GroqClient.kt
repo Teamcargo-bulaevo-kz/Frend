@@ -31,6 +31,11 @@ class GroqApiException(val code: Int, body: String) : Exception("Groq API error 
 
 class GroqClient(private val apiKey: String, private val appContext: android.content.Context? = null) {
 
+    companion object {
+        /** Сколько раз подряд потоковый ответ не удался (общий счётчик на всё приложение). */
+        @Volatile private var streamFailures = 0
+    }
+
     private fun promptContext(): PromptContext = appContext?.let { DeviceInfo.promptContext(it) } ?: PromptContext()
 
     private var cachedClient: OkHttpClient? = null
@@ -66,7 +71,8 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
         messages: JSONArray,
         tools: JSONArray?,
         effort: String? = null,
-        maxTokens: Int? = null
+        maxTokens: Int? = null,
+        onText: ((String) -> Unit)? = null
     ): GroqResult = withContext(Dispatchers.IO) {
         fun body(withExtras: Boolean) = JSONObject().apply {
             put("model", model)
@@ -81,11 +87,74 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
             }
         }
         val extras = effort != null || maxTokens != null
+        // Быстрый голос: ответ приходит по кусочкам, первая фраза звучит раньше. Не вышло — обычный запрос.
+        if (onText != null && streamFailures < 2) {
+            var got = false
+            val streamed = try {
+                stream(body(extras)) { got = true; onText(it) }
+            } catch (e: GroqApiException) {
+                if (e.code == 429 || e.code == 401) throw e
+                if (extras && e.code == 400 && !got) {
+                    try { stream(body(false)) { got = true; onText(it) } } catch (_: Exception) { null }
+                } else null
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (got) throw e else null
+            }
+            if (streamed != null) { streamFailures = 0; return@withContext streamed }
+            streamFailures++   // дважды подряд не вышло — дальше без потока, чтобы не терять время
+        }
         try {
             parseResponse(execute(body(extras)))
         } catch (e: GroqApiException) {
             if (extras && e.code == 400) parseResponse(execute(body(false))) else throw e
         }
+    }
+
+    /** Потоковый запрос: текст отдаётся кусочками в onPiece, в конце — тот же результат, что и у обычного. */
+    private fun stream(body: JSONObject, onPiece: (String) -> Unit): GroqResult {
+        body.put("stream", true)
+        val request = Request.Builder()
+            .url(endpoint)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Accept", "text/event-stream")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val raw = resp.body?.string().orEmpty()
+                note(resp.headers, null, resp.code, raw)
+                throw GroqApiException(resp.code, raw)
+            }
+            val asm = StreamAssembler()
+            val source = resp.body?.source() ?: throw java.io.IOException("Пустой поток")
+            while (!asm.done) {
+                val line = source.readUtf8Line() ?: break
+                asm.line(line)?.let { piece -> try { onPiece(piece) } catch (_: Exception) {} }
+                asm.error?.let { throw java.io.IOException(it) }
+            }
+            note(resp.headers, asm.usageTokens?.toLong(), resp.code, "")
+            val calls = asm.toolCalls()
+            if (calls.isNotEmpty()) {
+                return GroqResult.FunctionCalls(calls.map { (id, name, args) ->
+                    ToolCall(id, name, try { JSONObject(args.ifBlank { "{}" }) } catch (_: Exception) { JSONObject() })
+                }, asm.assistantMessage())
+            }
+            val text = asm.content.toString()
+            return GroqResult.FinalText(if (text.isBlank()) "Пустой ответ от модели" else text)
+        }
+    }
+
+    /** Лимиты и потраченное — в учёт (ModelBudget). Ошибки учёта не мешают ответу. */
+    private fun note(headers: okhttp3.Headers, tokens: Long?, code: Int, errorBody: String) {
+        val c = appContext ?: return
+        try {
+            val map = HashMap<String, String>()
+            for (name in headers.names()) headers[name]?.let { map[name.lowercase()] = it }
+            val retry = if (code == 429) (ModelBudget.parseDuration(map["retry-after"]) ?: MusicTagger.retryDelayMs(errorBody)) else null
+            ModelBudget.record(c, map, tokens, code, retry)
+        } catch (_: Exception) {}
     }
 
     /**
@@ -168,9 +237,12 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
         client.newCall(request).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
+                note(resp.headers, null, resp.code, raw)
                 throw GroqApiException(resp.code, raw)
             }
-            return JSONObject(raw)
+            val json = JSONObject(raw)
+            note(resp.headers, json.optJSONObject("usage")?.optLong("total_tokens", -1L)?.takeIf { it >= 0 }, resp.code, "")
+            return json
         }
     }
 

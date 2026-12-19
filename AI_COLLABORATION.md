@@ -630,3 +630,16 @@ This file is the persistent handoff point for every work session on this reposit
 - Исправления: `MusicActions.startPlayback` (защищённый старт FGS), `FrendWidget` (PendingIntent вместо старта Activity из приёмника), `Gestures.onShake`, тост в `WakeWordService.startService` через главный поток, `GravityCompat`, `app:tint`. `ShizukuPower`: камера, геопозиция, `SCHEDULE_EXACT_ALARM`.
 - CI: шаг «Lint report» (не роняет сборку).
 Тесты: `AccessTest`. На телефоне НЕ проверялось.
+
+## 2026-12-19 — Claude: первая настройка, проверка, лимит, места, сводка (1.80)
+- `GroqStream` (чистый): `StreamAssembler` (SSE, tool_calls по индексу, usage, ошибка), `EarlySpeech` (первая фраза, не для таблиц и кода), `remainder`. `GroqClient.sendConversation(onText)` пробует поток, после двух сбоев подряд обычный запрос; `note()` пишет лимит в `ModelBudget`.
+- `ModelBudget` (чистая часть плюс prefs `model_budget`): заголовки ratelimit, retry-after, блок до сброса при 429, уровни OK/LOW/OUT/UNKNOWN. `AssistantRepository`: при OUT ответ из памяти или офлайн; при LOW effort low и короче. `ModePicker`: строка лимита и «Попробовать модель снова».
+- `AnswerCache`: файл `answer_cache.json`, неделя, 200 записей, `cacheable` отсекает личное, новое, время и команды; маршрут `cache`, кнопка `FRESH_PREFIX` в `AnswerMeta`.
+- `Speaker`: очередь id, `speakEarly`, `speakFollowing`, `fast`. `AssistantRunner` и `MainActivity` подключены к `onEarlySpeech`.
+- `HealthCheck` и `HealthActivity`; `SetupActivity` (5 шагов); `ChatStartup` (падение, первая настройка, проверка после обновления по `health_version`).
+- `Storage`, `StorageActivity`, `AutoBackup` (`frend-auto-`, раз в неделю, хранить все по умолчанию, ручные не удаляются), `Backup.export(prefix)`.
+- `Places` (чистый разбор, гаверсинус, приход и уход с запасом, Wi-Fi) плюс хранение `места.json`, геопозиция, события `place_in:`/`place_out:` в `Situations`; `PlacesActivity`; доступ `location_bg` в `Access`/`AccessCheck`/`ShizukuPower`, разрешение в манифесте.
+- `DayBrief` (утро и вечер, ежедневная задача `ScheduledCommands`), `Missed` (`NoticeItem` перенесён сюда) и `MissedWatch` (экран выкл и разблокировка, уведомление с «Пересказать», `MissedReceiver`).
+- `FeatureRunner` вынесен из `AssistantRepository`; новые ключи в `FeatureCommands` и `features.tsv`. Плитки в `HubActivity`, раздел «Каждый день» в настройках (`SettingsGroups`).
+- Заголовки лимита Groq не сверены с документацией (console.groq.com недоступен).
+Тесты: `BudgetAndVoiceTest`, `DailyHelpersTest`, весь стенд 87 из 87. На телефоне НЕ проверялось.

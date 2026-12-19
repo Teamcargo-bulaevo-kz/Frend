@@ -31,6 +31,9 @@ class AssistantService : Service() {
         @Volatile private var running = false
         @Volatile private var lastText = HINT
 
+        /** Фоновая служба работает (нужна ситуациям, местам, «что я пропустил»). */
+        val isRunning: Boolean get() = running
+
         fun start(context: Context) {
             try {
                 ContextCompat.startForegroundService(context, Intent(context, AssistantService::class.java))
