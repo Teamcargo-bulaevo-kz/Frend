@@ -643,3 +643,11 @@ This file is the persistent handoff point for every work session on this reposit
 - `FeatureRunner` вынесен из `AssistantRepository`; новые ключи в `FeatureCommands` и `features.tsv`. Плитки в `HubActivity`, раздел «Каждый день» в настройках (`SettingsGroups`).
 - Заголовки лимита Groq не сверены с документацией (console.groq.com недоступен).
 Тесты: `BudgetAndVoiceTest`, `DailyHelpersTest`, весь стенд 87 из 87. На телефоне НЕ проверялось.
+
+## 2026-12-23 — Claude: обдумывание задач и темы (1.81)
+- `Deliberate` (чистый): `reason` (REMEMBER, EXPLICIT, STRUCTURE, MULTI или null), `rememberContent` (списки и длинное; секреты, ассоциации, сценарии, места мимо), `systemPrompt` и `parse` (JSON-план), `offline` (план по словам), `keepAll` (потерянное моделью возвращается в раздел «Ещё»), `auto`/`risky`/`approves`, `render`.
+- `Topics`: чистая часть (`merge` ничего не удаляет, `reopen` снимает отметку при повторной просьбе, `forQuestion`, `answer`, `parse` команд) и хранение `темы.json` (через `.tmp`; нечитаемый файл откладывается копией `темы-повреждено-…`, а не затирается).
+- `AssistantRepository`: в `handleInner` до расписания идут команды тем, вопрос по теме, затем `deliberate`. Шаги плана идут через `handle` с флагом `planning`; `approvedStep` снимает повторный вопрос только для функции, которая соответствует шагу. Рискованное ждёт в `pendingPlan` (5 минут). Вопросы по темам не берутся из `AnswerCache` и не попадают туда. `Topics.hintFor` добавляется в системные сообщения.
+- `TopicsActivity`, плитка в `HubActivity`, маршрут `plan` и `TOPIC_PREFIX` в `AnswerMeta`, настройки `deliberate_on`, `plan_confirm`.
+- Схема Room не менялась.
+Тесты: `DeliberateTest`; фразы из `features.tsv` и остальных словарей прогнаны через новый разбор на пересечения. На телефоне НЕ проверялось.

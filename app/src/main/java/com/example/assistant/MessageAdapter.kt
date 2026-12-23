@@ -228,7 +228,7 @@ class MessageAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
         // Как понял и что сделал
         val meta = if (mine) null else AnswerMeta.parse(m.meta)
-        val showMeta = meta != null && (!simple || meta.route in AnswerMeta.guessRoutes || meta.route == "cache" || meta.understood.isNotBlank())
+        val showMeta = meta != null && (!simple || meta.route in AnswerMeta.guessRoutes || meta.route == "cache" || meta.route == "plan" || meta.understood.isNotBlank())
         val metaLine = if (showMeta) meta?.let { AnswerMeta.line(it) }.orEmpty() else ""
         holder.meta.visibility = if (metaLine.isNotBlank()) View.VISIBLE else View.GONE
         holder.meta.text = if (metaLine.isNotBlank()) "🧠 $metaLine" else ""

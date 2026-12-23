@@ -146,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         adapter.onMeta = { m -> showWhy(m) }
         adapter.onChip = { p ->
             if (p.startsWith(AnswerMeta.ACCESS_PREFIX)) startActivity(AccessActivity.intent(this, p.removePrefix(AnswerMeta.ACCESS_PREFIX)))
+            else if (p.startsWith(AnswerMeta.TOPIC_PREFIX)) startActivity(TopicsActivity.intent(this, Topics.find(Topics.all(this), p.removePrefix(AnswerMeta.TOPIC_PREFIX))?.id))
             else if (p.startsWith(AnswerCache.FRESH_PREFIX)) { if (!busy) { AnswerCache.skipNext = true; sendPrompt(p.removePrefix(AnswerCache.FRESH_PREFIX)) } }
             else if (!busy) sendPrompt(p)
         }

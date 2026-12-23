@@ -25,6 +25,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         /** Действие, которое ждёт ответа «да» или «нет»; живёт 5 минут. */
         @Volatile var pendingState: Pending? = null
 
+        /** Обдуманный план: действия (сообщения, звонки…), которые ждут «да». */
+        class PlanPending(val actions: List<String>, val topic: String, val at: Long)
+        @Volatile var pendingPlan: PlanPending? = null
+
         /** «Ты имел в виду …?»: догадка понималки, ждёт «да» или «нет». */
         class Guess(val canonical: String, val phrase: String, val at: Long)
         @Volatile var pendingGuess: Guess? = null
@@ -61,6 +65,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         /** Ждёт ли ассистент ответа «да/нет» (для голосового режима: слушать без слова активации). */
         fun hasPendingConfirmation(): Boolean =
             pendingState?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
+                pendingPlan?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
                 pendingGuess?.let { System.currentTimeMillis() - it.at < CONFIRM_TTL_MS } ?: false ||
                 pendingFollow?.let { System.currentTimeMillis() - it.at < 3 * 60_000L } ?: false ||
                 pendingReply?.let { System.currentTimeMillis() - it.third < CONFIRM_TTL_MS } ?: false ||
@@ -143,6 +148,11 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     }
     private fun because(r: String, detail: String = "") { route = r; routeDetail = detail }
 
+    /** Идёт выполнение шагов обдуманного плана: шаги не обдумываются заново. */
+    @Volatile private var planning = false
+    /** Шаг плана, на который пользователь сказал «да»: повторно не спрашиваем, но только про это действие ([Deliberate.approves]). */
+    @Volatile private var approvedStep: String? = null
+
     private var lastAssocId: String? = null
 
     /** Обстановка на момент просьбы (место, наушники, открытое приложение) — для опыта и понимания. */
@@ -201,6 +211,21 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 if (Confirm.isNo(prompt) && !correction) { Experience.confirmGuess(context, g.phrase, g.canonical, false); return "Понял, не то. Скажи по-другому — или научи: «когда я говорю …, делай …»." }
             }
         }
+        // «Да» на действия обдуманного плана (сообщения, звонки): выполняем по очереди
+        pendingPlan?.let { p ->
+            pendingPlan = null
+            if (System.currentTimeMillis() - p.at < CONFIRM_TTL_MS) {
+                if (Confirm.isYes(prompt)) {
+                    val out = runPlanSteps(p.actions, confirmed = true)
+                    val left = p.actions.drop(out.size)
+                    because("plan", "выполняю план «${p.topic}»")
+                    currentPrompt = prompt; lastEffective = prompt; lastFailed = out.any { !it.ok }
+                    return (if (out.all { it.ok }) "Сделал:\n" else "Выполнил не всё:\n") + out.joinToString("\n") { "• ${it.step} — ${it.short}" } +
+                        (if (left.isNotEmpty()) "\nЕщё не делал: " + left.joinToString("; ") + ". Скажи о них отдельно." else "")
+                }
+                if (Confirm.isNo(prompt) && !correction) return "Хорошо, эти действия не выполняю."
+            }
+        }
         // Ответ на вопрос «Удалить? Скажи да или нет»
         val waiting = pendingState
         if (waiting != null) {
@@ -208,7 +233,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             if (System.currentTimeMillis() - waiting.at < CONFIRM_TTL_MS) {
                 if (Confirm.isYes(prompt)) {
                     val done = ArrayList<String>()
-                    for (action in waiting.actions) done.add(execute(action.name, action.args, confirmed = true))
+                    for (action in waiting.actions) done.add(execute(action.name, action.args, confirmedArg = true))
                     return done.joinToString("\n")
                 }
                 if (Confirm.isNo(prompt) && !correction) return "Хорошо, отменил."
@@ -455,6 +480,99 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         (client.sendConversation(messages, null, effort = "low", maxTokens = maxTokens) as? GroqResult.FinalText)?.text?.trim()?.takeIf { it.isNotBlank() }
     } catch (_: Exception) { null }
 
+    private fun deliberateOn() = context.getSharedPreferences("assistant_prefs", Context.MODE_PRIVATE).getBoolean("deliberate_on", true)
+    private fun planConfirmAlways() = context.getSharedPreferences("assistant_prefs", Context.MODE_PRIVATE).getString("plan_confirm", "risky") == "always"
+
+    /** «Пятница, составь…» → «составь…» (если просьба начинается со слова активации). */
+    private fun stripName(p: String): String {
+        val m = Regex("^\\s*([\\p{L}]+)[\\s,.!:—-]+(\\S.*)$", RegexOption.DOT_MATCHES_ALL).matchEntire(p) ?: return p
+        // Знаки препинания в остатке сохраняем: по ним делится перечисление
+        return if (WakeWord.isWakeWord(TextMatch.normalize(m.groupValues[1]))) m.groupValues[2] else p
+    }
+
+    /** Модель обдумывает задачу и возвращает план целиком. null — модель недоступна или ответ не план. */
+    private suspend fun thinkPlan(request: String, topics: List<Topics.Topic>, remember: Boolean): Deliberate.Plan? {
+        if (!modelOnline()) return null
+        val related = Topics.related(topics, request)
+        val now = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm, EEEE", Locale("ru")).format(java.util.Date())
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content",
+                Deliberate.systemPrompt(WakeWordService.phraseTitle(context), now, topics.map { it.name }, related?.let { Topics.outline(it, 1500) }, remember)))
+        // Последние реплики: чтобы «это», «то, что обсуждали» были понятны
+        try {
+            val recent = ChatHistory.load(context).takeLast(5).dropLastWhile { it.role == "user" && it.text.trim() == request.trim() }.takeLast(4)
+            if (recent.isNotEmpty()) messages.put(JSONObject().put("role", "system").put("content",
+                "Недавний разговор:\n" + recent.joinToString("\n") { (if (it.role == "assistant") "Ассистент: " else "Пользователь: ") + VisualSpec.plain(it.text).take(300) }))
+        } catch (_: Exception) {}
+        messages.put(JSONObject().put("role", "user").put("content", request))
+        val effort = if (ModelBudget.tight(context)) "low" else "high"
+        val r = client.sendConversation(messages, null, effort = effort, maxTokens = 4000) as? GroqResult.FinalText ?: return null
+        return Deliberate.parse(r.text, request)
+    }
+
+    /** Результат шага плана: asked — шаг сам спросил разрешения (не выполнен). */
+    private class StepResult(val step: String, val result: String, val ok: Boolean, val asked: Boolean) {
+        val short: String get() = result.lines().firstOrNull { it.isNotBlank() }.orEmpty().take(140)
+    }
+
+    /**
+     * Выполнить шаги плана по очереди обычным путём (правила, понималка, модель). confirmed — на них уже сказали «да»;
+     * если шаг всё же спрашивает своё (например, удалить), останавливаемся на нём: следующий «да» относится к нему.
+     */
+    private suspend fun runPlanSteps(steps: List<String>, confirmed: Boolean): List<StepResult> {
+        val out = ArrayList<StepResult>()
+        val early = onEarlySpeech
+        onEarlySpeech = null   // результаты шагов не проговариваем по отдельности
+        planning = true
+        try {
+            for (step in steps) {
+                approvedStep = if (confirmed) step else null
+                val r = try { handle(step, false) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Не получилось: ${e.message?.take(80)}" }
+                val asked = pendingState != null || pendingGuess != null
+                pendingSuggest = null
+                out += StepResult(step, r, !asked && !Lessons.looksFailed(r), asked)
+                if (asked && confirmed) break
+                if (asked) { pendingState = null; pendingGuess = null }
+            }
+        } finally {
+            planning = false
+            approvedStep = null
+            onEarlySpeech = early
+            // Шаги меняли состояние запроса: возвращаем чистое
+            asks.clear(); toolsUsed.clear(); callsUsed.clear(); followNote = null; spokenEarly = null
+        }
+        return out
+    }
+
+    /**
+     * Обдумать важную задачу: модель (глубоко) собирает план, он сохраняется в тему, показывается деревом;
+     * безобидные действия (напоминания, расписание, переключатели) выполняются сразу, остальное — после «да».
+     * «Запомни …» — разложить и сохранить, без действий.
+     */
+    private suspend fun deliberate(prompt: String, why: String, fromVoice: Boolean): String {
+        val request = stripName(prompt)
+        val remember = why == Deliberate.REMEMBER
+        // Голосом: сразу понятно, что просьба принята и идёт обдумывание
+        if (fromVoice) try { onEarlySpeech?.invoke(if (remember) "Запоминаю, сейчас разложу по полочкам." else "Хорошо, обдумаю.") } catch (_: Exception) {}
+        val topics = withContext(Dispatchers.IO) { Topics.all(context) }
+        val thought = try { thinkPlan(request, topics, remember) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        val plan = if (remember) {
+            val p = (thought?.takeIf { it.sections.isNotEmpty() } ?: Deliberate.offline(request)).copy(actions = emptyList())
+            // Модель могла что-то пропустить: недостающее добавляем сами
+            if (p.offline) p else Deliberate.keepAll(p, Deliberate.rememberContent(request) ?: request)
+        } else thought ?: Deliberate.offline(request)
+        val saved = if (plan.sections.isEmpty()) null else withContext(Dispatchers.IO) { try { Topics.save(context, plan, request, remember) } catch (_: Exception) { null } }
+        val name = saved?.first?.name ?: plan.topic
+        val ran = runPlanSteps(if (planConfirmAlways()) emptyList() else plan.actions.filter { Deliberate.auto(it) }, confirmed = false)
+        val done = ran.filter { !it.asked }
+        val later = plan.actions.filter { a -> done.none { it.step == a } }
+        pendingPlan = if (later.isNotEmpty()) PlanPending(later, name, System.currentTimeMillis()) else null
+        currentPrompt = prompt
+        because("plan", "${Deliberate.reasonTitle(why)} · тема «$name»" + if (plan.offline) " · без модели" else "")
+        return Deliberate.render(plan.copy(topic = name), saved?.second ?: 0, saved?.third ?: true, done.map { it.step to it.short }, later, remember,
+            saved = saved != null || plan.sections.isEmpty(), failed = done.count { !it.ok })
+    }
+
     private suspend fun bookCommand(prompt: String): String? {
         val cmd = Books.parse(prompt, BookReadService.reading) ?: return null
         because("feature", "books")
@@ -604,6 +722,26 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             return "Не понял, к чему это относится. Скажи полностью — например, «выключи вайфай» или «позвони маме»."
         }
 
+        // Темы: «мои темы», «что у меня по работе», «добавь в работу …», «отметь … в работе»
+        Topics.parse(prompt)?.let { cmd ->
+            withContext(Dispatchers.IO) { try { Topics.run(context, cmd) } catch (_: Exception) { null } }?.let { because("feature", "темы"); return it }
+        }
+        // Вопрос по запомненному («что мне купить?», «какие дела по работе?»): отвечает модель, глядя в тему; без неё — сама запись словами
+        if (!planning) try { Topics.forQuestion(withContext(Dispatchers.IO) { Topics.all(context) }, prompt) } catch (_: Exception) { null }?.let { topic ->
+            if (modelOnline()) { because("model", "по теме «${topic.name}»"); return modelAnswer(prompt, normalized, fromVoice) }
+            because("feature", "темы")
+            return Topics.answer(topic, prompt)
+        }
+        // Важная задача («составь список…», «спланируй…», «запомни список…», несколько важных дел): сначала обдумать, потом делать
+        if (!planning && deliberateOn() && !ScreenAgent.running) {
+            val request = stripName(prompt)
+            Deliberate.reason(request)?.let { why ->
+                // «В 9 утра составь план дня» — отложенная команда, а не обдумывание сейчас
+                val later = why != Deliberate.MULTI && why != Deliberate.REMEMBER && Deliberate.startsWithTime(request) &&
+                    AppSettings.featureOn(context, "schedule_command") && ScheduledCommands.parse(prompt) != null
+                if (!later) return deliberate(prompt, why, fromVoice)
+            }
+        }
         // «Через 5 минут напиши Максиму…», «в 23:00 выключи Wi-Fi»: откладываем команду, а не выполняем сейчас
         if (AppSettings.featureOn(context, "schedule_command")) {
             ScheduledCommands.manage(prompt)?.let { (action, query) ->
@@ -735,7 +873,9 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     /** Ответ модели: с повтором при коротком лимите и запасным офлайн-ответом. */
     private suspend fun modelAnswer(prompt: String, normalized: String, fromVoice: Boolean): String {
         // Тот же вопрос недавно уже задавали: ответ из памяти, лимит не тратится (продолжения разговора — всегда модели)
-        if (followNote == null) try { AnswerCache.get(context, prompt) } catch (_: Exception) { null }?.let { e ->
+        // Вопрос о записанном в темах из памяти ответов не берём и туда не кладём: запись могла измениться
+        val aboutTopic = try { withContext(Dispatchers.IO) { Topics.hintFor(context, prompt) } != null } catch (_: Exception) { false }
+        if (followNote == null && !aboutTopic) try { AnswerCache.get(context, prompt) } catch (_: Exception) { null }?.let { e ->
             because("cache", "ответ от ${AnswerCache.ago(e.at, System.currentTimeMillis())}")
             return e.answer
         }
@@ -751,7 +891,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
                 kotlinx.coroutines.delay(wait + 500)
                 askModel(prompt, normalized, fromVoice)
             }
-            if (followNote == null && toolsUsed.isEmpty() && route == "model") try { AnswerCache.remember(context, prompt, answer) } catch (_: Exception) {}
+            if (followNote == null && !aboutTopic && toolsUsed.isEmpty() && route == "model") try { AnswerCache.remember(context, prompt, answer) } catch (_: Exception) {}
             answer.also { summarizeInBackground() }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -900,6 +1040,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // Чаще уточнять: без интернета сначала спрашиваем, а не выполняем менее уверенную догадку
         if (PromptStore.clarifyLevel(context) == "often") askGuess(prompt, offline = true)?.let { return it }
         understood(prompt, relaxed = true)?.let { return it }
+        // Спросили о том, что просили запомнить, а сеть пропала: отвечаем самой записью
+        try { Topics.forQuestion(withContext(Dispatchers.IO) { Topics.all(context) }, prompt) } catch (_: Exception) { null }?.let { return Topics.answer(it, prompt) }
         val hits = withContext(Dispatchers.IO) { OfflineBrain.search(context, prompt) }
         if (hits.isNotEmpty() && hits.first().score >= 1.5) return "Из базы знаний (без интернета):\n" + KnowledgeRank.answer(hits)
         return (reason?.let { "$it\n" } ?: "") + "Без интернета на это ответить не могу. Офлайн работают: команды телефона, музыка, будильники и таймеры, " +
@@ -1012,7 +1154,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             PromptStore.systemAddition(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Опыт: похожие прошлые просьбы и чем кончилось; что умеет упомянутое приложение
             listOfNotNull(ContextSense.hintText(snapshot), ContextGate.hint(nowState()), try { FollowUp.recentNote(recentTurns(ChatHistory.currentId(context)), System.currentTimeMillis()) } catch (_: Exception) { null },
-                try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null })
+                try { Experience.recall(context, prompt) } catch (_: Exception) { null }, try { PhoneCapabilities.hintFor(context, prompt) } catch (_: Exception) { null },
+                try { Topics.hintFor(context, prompt) } catch (_: Exception) { null })
                 .joinToString("\n").ifBlank { null }?.let { put(JSONObject().put("role", "system").put("content", it)) }
             // Что известно о приложениях из просьбы и команды своих приложений (Frend Connect)
             try { AppCatalog.hintFor(context, prompt)?.let { put(JSONObject().put("role", "system").put("content", it)) } } catch (_: Exception) {}
@@ -1250,7 +1393,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     }
 
     /** Выполняет одну функцию. Никогда не бросает исключений: ошибка возвращается текстом. */
-    private suspend fun execute(name: String, a: JSONObject, confirmed: Boolean = false): String {
+    private suspend fun execute(name: String, a: JSONObject, confirmedArg: Boolean = false): String {
+        val confirmed = confirmedArg || approvedStep?.let { Deliberate.approves(it, name) } == true
         // Модель решила переключить, а пользователь только спросил — не переключаем, показываем состояние
         val complaint = FollowUp.isComplaint(currentPrompt)
         if (name in QuestionGuard.changing && (QuestionGuard.isQuestion(currentPrompt) || complaint)) {

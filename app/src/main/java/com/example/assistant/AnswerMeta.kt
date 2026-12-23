@@ -24,7 +24,7 @@ object AnswerMeta {
         "assoc_new" to "новая ассоциация", "model" to "модель", "feature" to "команда", "visual" to "наглядно", "schedule" to "расписание",
         "agent" to "управление экраном", "question" to "состояние телефона", "music" to "музыка", "screen" to "экран", "offline" to "офлайн",
         "guess" to "уточнение", "capability" to "приложение", "connect" to "своё приложение", "scenario" to "сценарий", "apps" to "приложения",
-        "goal" to "задача на обучение", "cache" to "из памяти"
+        "goal" to "задача на обучение", "cache" to "из памяти", "plan" to "обдумал"
     )
 
     fun routeLabel(route: String): String = routes[route] ?: route.ifBlank { "модель" }
@@ -84,6 +84,13 @@ object AnswerMeta {
             if (plain.length > 700) out += "Короче" to "скажи то же самое короче, в 3–4 предложениях"
             else if (plain.length in 60..700) out += "Подробнее" to "расскажи подробнее"
         }
+        // Обдуманный план: открыть тему, выполнить ждущие действия, подумать ещё
+        if (route == "plan") {
+            val topic = Regex("[Тт]ема «([^»]{1,40})»").find(answer)?.groupValues?.get(1)
+            if (answer.contains("Скажи «да» или «нет»")) { out.add(0, "Нет, не надо" to "нет"); out.add(0, "✅ Да, выполнить" to "да") }
+            topic?.let { out += "🗂 Открыть «$it»" to TOPIC_PREFIX + it; out += "Подумать ещё" to "подумай ещё и дополни тему «$it»" }
+            return out.distinctBy { it.second }.take(3)
+        }
         // Ответ из памяти: можно спросить модель заново
         if (route == "cache") out.add(0, "🔄 Свежий ответ" to AnswerCache.FRESH_PREFIX + effective)
         val res = out.distinctBy { it.second }
@@ -91,6 +98,9 @@ object AnswerMeta {
         if (!failed && route in guessRoutes) return res.take(2) + ("Не то" to "не то")
         return res.take(3)
     }
+
+    /** Подсказка с таким началом открывает тему в экране «Темы». */
+    const val TOPIC_PREFIX = "topic:"
 
     /** Подсказка с таким началом открывает экран доступов, а не отправляется в чат. */
     const val ACCESS_PREFIX = "access:"

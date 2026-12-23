@@ -120,6 +120,7 @@
         <activity android:name=".HealthActivity" android:exported="false" android:label="Проверка Frend" />
         <activity android:name=".StorageActivity" android:exported="false" android:label="Место на телефоне" />
         <activity android:name=".PlacesActivity" android:exported="false" android:label="Места" />
+        <activity android:name=".TopicsActivity" android:exported="false" android:label="Темы и планы" />
         <activity android:name=".BooksActivity" android:exported="false" android:label="Книги" />
         <activity android:name=".ReaderActivity" android:exported="false" android:label="Чтение" />
         <!-- «Поделиться → Frend» и «Frend» в меню выделенного текста -->

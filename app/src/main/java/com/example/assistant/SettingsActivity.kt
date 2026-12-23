@@ -201,7 +201,12 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.scheduledConfirm(this), arrayOf("auto", "ask")) { Prefs.setScheduledConfirm(this, it) }
         addAction("Запланированное", "Список, отмена и добавление") { startActivity(Intent(this, HubActivity::class.java).putExtra(HubActivity.EXTRA_SCHEDULED, true)) }
 
-        section("Каждый день", "Сводка утром и вечером, «что я пропустил», места, ответы из памяти и проверка, что всё работает")
+        section("Каждый день", "Обдумывание важных задач и темы, сводка утром и вечером, «что я пропустил», места, ответы из памяти и проверка, что всё работает")
+        addSwitch("Обдумывать важные задачи", "«${WakeWordService.phraseTitle(this)}, составь список дел по работе», «спланируй переезд», «подумай и …»: сначала думаю, собираю по разделам в тему, потом делаю. Простые команды — сразу",
+            prefs.getBoolean("deliberate_on", true)) { prefs.edit().putBoolean("deliberate_on", it).apply() }
+        addChoice("Действия из плана", arrayOf("Напоминания и расписание сразу, сообщения и звонки после «да»", "Всё после «да»"),
+            prefs.getString("plan_confirm", "risky") ?: "risky", arrayOf("risky", "always")) { prefs.edit().putString("plan_confirm", it).apply() }
+        addAction("🧠 Темы и планы", "Всё, что я обдумал и собрал: списки, планы, отметки «сделано»") { startActivity(Intent(this, TopicsActivity::class.java)) }
         val briefAt = DayBrief.scheduledAt(this)
         addSwitch("Утренняя сводка", if (briefAt != null) "Каждый день в ${PowerMode.hhmm(briefAt)}: погода, дела, напоминания, что пропустил. Время — кнопкой ниже" else "Погода, дела, напоминания, что пропустил. Вечером «итоги дня» — по команде",
             briefAt != null) { on ->
