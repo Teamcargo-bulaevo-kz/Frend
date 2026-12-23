@@ -24,7 +24,7 @@ object ScenarioTrainer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun expandInBackground(context: Context, name: String) {
-        if (BuildConfig.GROQ_API_KEY.isBlank()) return
+        if (!ModelRouter.any()) return
         val app = context.applicationContext
         scope.launch {
             val sc = ScreenAgent.scripts(app).firstOrNull { it.name.equals(name, true) } ?: return@launch
@@ -43,8 +43,8 @@ object ScenarioTrainer {
     }
 
     suspend fun expand(context: Context, sc: ScreenAgent.Saved): String = withContext(Dispatchers.IO) {
-        if (BuildConfig.GROQ_API_KEY.isBlank()) return@withContext "Чтобы придумать варианты, нужен интернет-ассистент (ключ Groq)."
-        val client = GroqClient(BuildConfig.GROQ_API_KEY, context.applicationContext)
+        if (!ModelRouter.any()) return@withContext "Чтобы придумать варианты, нужен интернет-ассистент: меню, «Модели ИИ»."
+        val client = GroqClient(ModelRouter.key(ModelRoutes.GROQ), context.applicationContext)
         val labels = AgentScript.labelsOf(sc.steps)
         val prompt = "Ты помогаешь голосовому ассистенту в Android-телефоне учиться. Есть сценарий действий на экране.\n" +
             "Название: «${sc.name}». Задача: «${sc.goal}». Шаги (JSON): ${AgentScript.toJson(sc.steps)}\n" +

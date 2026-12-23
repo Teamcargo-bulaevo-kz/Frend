@@ -76,6 +76,7 @@ class HealthActivity : KitActivity() {
         fix == "service" -> "Запустить фоновую службу"
         fix == "storage" -> "Посмотреть, что занимает место"
         fix == "modes" -> "Открыть режимы"
+        fix == "models" -> "Открыть модели"
         fix == "network" -> "Открыть настройки сети"
         fix == "tts" -> "Открыть настройки голоса"
         fix == "shizuku" -> "Как включить Shizuku"
@@ -95,6 +96,7 @@ class HealthActivity : KitActivity() {
                 }
                 fix == "storage" -> startActivity(Intent(this, StorageActivity::class.java))
                 fix == "modes" -> ModePicker.show(this) { }
+                fix == "models" -> startActivity(android.content.Intent(this, ModelsActivity::class.java))
                 fix == "network" -> startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
                 fix == "tts" -> startActivity(Intent("com.android.settings.TTS_SETTINGS"))
                 fix == "crash" -> {

@@ -33,7 +33,7 @@ object AssistantRunner {
         activeJob = scope.launch {
             try {
                 val started = System.currentTimeMillis()
-                val repo = AssistantRepository(app, BuildConfig.GROQ_API_KEY)
+                val repo = AssistantRepository(app, ModelRouter.key(ModelRoutes.GROQ))
                 // Быстрый голос: первая фраза звучит, пока модель дописывает ответ
                 val main = android.os.Handler(android.os.Looper.getMainLooper())
                 repo.onEarlySpeech = { first -> main.post { Speaker.speakEarly(app, first) } }

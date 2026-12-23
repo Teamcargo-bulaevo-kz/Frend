@@ -86,6 +86,10 @@ object ModePicker {
             text = "📶 " + try { ModelBudget.describe(c) } catch (_: Exception) { "Лимит модели: пока нет данных." }
             textSize = 12.5f; setTextColor(col(if (ModelBudget.tight(c)) R.color.chat_accent else R.color.chat_text_dim)); setPadding(dp(4), dp(2), dp(4), dp(4))
         })
+        box.addView(TextView(c).apply {
+            text = "🤖 Модели и ключи ›"; textSize = 13.5f; setTextColor(col(R.color.chat_accent)); setPadding(dp(4), dp(2), dp(4), dp(6))
+            setOnClickListener { dialog.dismiss(); c.startActivity(Intent(c, ModelsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        })
         if (ModelBudget.blocked(c)) box.addView(TextView(c).apply {
             text = "Попробовать модель снова ›"; textSize = 13.5f; setTextColor(col(R.color.chat_accent)); setPadding(dp(4), dp(2), dp(4), dp(6))
             setOnClickListener { ModelBudget.unblock(c); text = "Хорошо: следующий вопрос пойдёт к модели." }

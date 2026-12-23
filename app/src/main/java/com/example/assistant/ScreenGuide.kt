@@ -61,7 +61,7 @@ object ScreenGuide {
     }
 
     private suspend fun run(context: Context, s: AssistantAccessibilityService, goal: String, auto: Boolean) {
-        val client = GroqClient(BuildConfig.GROQ_API_KEY, context)
+        val client = GroqClient(ModelRouter.key(ModelRoutes.GROQ), context)
         val done = ArrayList<String>()
         var stuckTimes = 0
         try {

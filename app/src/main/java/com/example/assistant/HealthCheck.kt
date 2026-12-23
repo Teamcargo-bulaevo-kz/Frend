@@ -24,7 +24,7 @@ object HealthCheck {
     const val WARN = "warn"
     const val FAIL = "fail"
 
-    /** fix — что делает кнопка «Исправить»: "access:<id>", "shizuku", "tts", "network", "service", "storage", "crash", "modes". */
+    /** fix — что делает кнопка «Исправить»: "access:<id>", "shizuku", "tts", "network", "service", "storage", "crash", "modes", "models". */
     data class Item(val id: String, val icon: String, val title: String, val level: String, val detail: String, val fix: String? = null) {
         val ok: Boolean get() = level == OK
     }
@@ -155,17 +155,17 @@ object HealthCheck {
     }
 
     private suspend fun modelCheck(app: Context, ping: Boolean): Item {
-        if (BuildConfig.GROQ_API_KEY.isBlank()) return Item("model", "🤖", "Модель", FAIL, "нет ключа в сборке: работаю только без модели", null)
+        if (!ModelRouter.any()) return Item("model", "🤖", "Модель", FAIL, "нет ни одного ключа: работаю только без модели", "models")
         if (OfflineBrain.mode(app) == "offline") return Item("model", "🤖", "Модель", WARN, "выбран мозг «Без интернета»: модель не спрашиваю", "modes")
         val level = ModelBudget.level(app)
         if (level == ModelBudget.OUT) return Item("model", "🤖", "Модель", WARN, ModelBudget.describe(app).substringBefore(" Сегодня"), "modes")
         if (ping) {
             try {
-                val r = GroqClient(BuildConfig.GROQ_API_KEY, app).sendConversation(
-                    JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь одним словом: готов")), null, effort = "low", maxTokens = 16)
+                val r = GroqClient(ModelRouter.key(ModelRoutes.GROQ), app).sendConversation(
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь одним словом: готов")), null, effort = "low", maxTokens = 300)
                 if (r is GroqResult.FinalText && r.text.isBlank()) return Item("model", "🤖", "Модель", WARN, "ответила пусто", "modes")
             } catch (e: Exception) {
-                return Item("model", "🤖", "Модель", FAIL, FriendlyError.text(e).take(140), "modes")
+                return Item("model", "🤖", "Модель", FAIL, FriendlyError.text(e).take(140), "models")
             }
         }
         return Item("model", "🤖", "Модель", if (level == ModelBudget.LOW) WARN else OK,

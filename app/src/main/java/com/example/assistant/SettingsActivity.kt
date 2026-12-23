@@ -231,6 +231,7 @@ class SettingsActivity : AppCompatActivity() {
                 .setPositiveButton("Забыть") { _, _ -> AnswerCache.clear(this); recreate() }
                 .setNegativeButton("Отмена", null).show()
         }
+        addAction("🤖 Модели ИИ", "Подключить бесплатные модели, вписать ключ, выбрать главную") { startActivity(Intent(this, ModelsActivity::class.java)) }
         addAction("📶 Лимит модели", ModelBudget.describe(this)) {
             androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Лимит модели").setMessage(ModelBudget.describe(this))
                 .setPositiveButton("OK", null)
@@ -431,12 +432,12 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         section("Офлайн-мозг", "Работа без интернета: понималка команд, навыки и база знаний. Всё хранится в папке Assistant (База, Навыки)")
-        addChoice("Режим", arrayOf("Авто: онлайн, а без сети — офлайн", "Только онлайн (Groq)", "Только офлайн"), OfflineBrain.mode(this),
+        addChoice("Режим", arrayOf("Авто: онлайн, а без сети — офлайн", "Только онлайн", "Только офлайн"), OfflineBrain.mode(this),
             arrayOf("auto", "online", "offline")) { OfflineBrain.setMode(this, it) }
-        addAction("Обучить понималку сейчас", "Groq придумает разговорные варианты команд — потом они понимаются без интернета. Само — раз в 5 дней") {
+        addAction("Обучить понималку сейчас", "ИИ придумает разговорные варианты команд — потом они понимаются без интернета. Само — раз в 5 дней") {
             val busy = busyDialog("Обучаю понималку", "Это займёт до минуты. Можно свернуть: результат покажу здесь.")
             Thread {
-                val r = try { kotlinx.coroutines.runBlocking { OfflineBrain.train(this@SettingsActivity, GroqClient(BuildConfig.GROQ_API_KEY, applicationContext)) } } catch (e: Exception) { FriendlyError.text(e) }
+                val r = try { kotlinx.coroutines.runBlocking { OfflineBrain.train(this@SettingsActivity, GroqClient(ModelRouter.key(ModelRoutes.GROQ), applicationContext)) } } catch (e: Exception) { FriendlyError.text(e) }
                 runOnUiThread {
                     try { busy.dismiss() } catch (_: Exception) {}
                     if (!isFinishing) androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Понималка").setMessage(r).setPositiveButton("Ок", null).show()

@@ -123,13 +123,16 @@ object AnswerMeta {
         }
     } catch (_: Exception) { null }
 
+    /** После этой метки в подробностях — имя ответившей модели. */
+    const val BY = " · ответила "
+
     private fun seconds(ms: Long): String = if (ms <= 0) "" else if (ms < 10_000) String.format(java.util.Locale.ROOT, "%.1f с", ms / 1000.0).replace('.', ',') else "${ms / 1000} с"
 
     /** Короткая строка: «понималка · Wi-Fi: вкл · 0,4 с». */
     fun line(m: Meta): String {
         // Понималка: сразу видно, как понята фраза («понял как «повтори эту песню»»), — ошибку заметно без «Почему так?»
         val head = if (m.route == "understood" && m.detail.substringBefore('|').isNotBlank()) "понял как «${m.detail.substringBefore('|').take(50)}»"
-            else routeLabel(m.route)
+            else routeLabel(m.route) + (m.detail.substringAfter(BY, "").takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
         return (listOf((if (m.understood.isNotBlank()) "продолжение · " else "") + head) + m.did.take(2) + listOf(seconds(m.ms)))
             .filter { it.isNotBlank() }.joinToString(" · ")
     }

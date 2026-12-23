@@ -109,7 +109,7 @@ class MainActivity : AppCompatActivity() {
         })
         setContentView(R.layout.activity_main)
 
-        repository = AssistantRepository(applicationContext, BuildConfig.GROQ_API_KEY)
+        repository = AssistantRepository(applicationContext, ModelRouter.key(ModelRoutes.GROQ))
         ScheduledCommands.rescheduleAll(applicationContext)
 
         // При первом запуске разрешения спрашивает «Первая настройка», не здесь
@@ -379,7 +379,7 @@ class MainActivity : AppCompatActivity() {
             MusicIndexer.scanNewFiles(applicationContext)
             // Понималка тихо дообучается раз в 5 дней (нужен интернет)
             if (OfflineBrain.trainDue(applicationContext)) try {
-                OfflineBrain.train(applicationContext, GroqClient(BuildConfig.GROQ_API_KEY, applicationContext))
+                OfflineBrain.train(applicationContext, GroqClient(ModelRouter.key(ModelRoutes.GROQ), applicationContext))
             } catch (_: Exception) {}
             // Новые файлы в общей папке Assistant/Входящие: сообщаем в чате
             val fresh = SharedFolder.takeNewFiles(applicationContext)

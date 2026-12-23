@@ -119,6 +119,8 @@ class AssistantRepository(private val context: Context, apiKey: String) {
     private val toolsUsed = ArrayList<String>()
     /** Что сделано в этой просьбе, с аргументами: следующая реплика может сослаться («выключи», «ему»). */
     private val callsUsed = ArrayList<FollowUp.Call>()
+    /** Какая модель ответила на эту просьбу (пусто — справился без модели). */
+    private var answeredBy = ""
     // Для строки «как понял» под ответом
     private var metaValid = false
     private var lastEffective = ""
@@ -127,7 +129,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
 
     /** Как понята последняя просьба и что сделано (JSON для ChatMessage.meta); "" — нечего показать (ответ на «да/нет»). */
     fun lastMeta(answer: String, ms: Long): String = if (!metaValid) "" else try {
-        AnswerMeta.build(route.ifBlank { "model" }, routeDetail, callsUsed, ms, if (lastFollowed) lastEffective else "",
+        AnswerMeta.build(route.ifBlank { "model" }, if (route in setOf("", "model", "plan") && answeredBy.isNotBlank()) routeDetail.take(80) + AnswerMeta.BY + answeredBy else routeDetail, callsUsed, ms, if (lastFollowed) lastEffective else "",
             AnswerMeta.chips(lastEffective, route.ifBlank { "model" }, callsUsed, answer, lastFailed))
     } catch (_: Exception) { "" }
 
@@ -319,7 +321,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         currentPrompt = effective
         asks.clear()
         AutoSend.takeRequest()
-        route = ""; routeDetail = ""; toolsUsed.clear(); callsUsed.clear()
+        route = ""; routeDetail = ""; toolsUsed.clear(); callsUsed.clear(); answeredBy = ""
         snapshot = if (contextOn()) try { withContext(Dispatchers.IO) { ContextSense.current(context) } } catch (_: Exception) { ContextSense.Snapshot() } else ContextSense.Snapshot()
         var raw = handleInner(effective, fromVoice, forceModel)
         // «Сейчас ничего не играет» на фразу не про музыку: догадка была мимо, перепроверяем моделью
@@ -398,7 +400,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         var quiz: List<Games.Q>? = null
         var note = ""
         if (start.kind == Games.Kind.QUIZ && start.topic.isNotBlank()) {
-            quiz = if (OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank()) try {
+            quiz = if (OfflineBrain.mode(context) != "offline" && ModelRouter.any()) try {
                 val messages = JSONArray()
                     .put(JSONObject().put("role", "system").put("content",
                         "Составь викторину из 5 вопросов по-русски на тему пользователя. Только проверенные факты, средняя сложность, у каждого вопроса 4 коротких варианта и один верный. " +
@@ -471,7 +473,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         )
     } catch (_: Exception) { ContextGate.Now() }
 
-    private fun modelOnline() = OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank() && !ModelBudget.blocked(context)
+    private fun modelOnline() = OfflineBrain.mode(context) != "offline" && ModelRouter.any() && !ModelBudget.blocked(context)
 
     private suspend fun askModel(system: String, user: String, maxTokens: Int): String? = if (!modelOnline()) null else try {
         val messages = JSONArray()
@@ -507,7 +509,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         messages.put(JSONObject().put("role", "user").put("content", request))
         val effort = if (ModelBudget.tight(context)) "low" else "high"
         val r = client.sendConversation(messages, null, effort = effort, maxTokens = 4000) as? GroqResult.FinalText ?: return null
-        return Deliberate.parse(r.text, request)
+        return Deliberate.parse(r.text, request).also { answeredBy = ModelRouter.last?.let { ModelRoutes.nice(it.model) }.orEmpty() }
     }
 
     /** Результат шага плана: asked — шаг сам спросил разрешения (не выполнен). */
@@ -714,7 +716,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // Короткое продолжение, которое восстановит только модель (она видит разговор): правила и понималку не спрашиваем —
         // иначе «больше» станет «громче», а «а сейчас?» — «который час»
         if (forceModel) {
-            if (OfflineBrain.mode(context) != "offline" && BuildConfig.GROQ_API_KEY.isNotBlank()) {
+            if (OfflineBrain.mode(context) != "offline" && ModelRouter.any()) {
                 because("model", "продолжение разговора")
                 return modelAnswer(prompt, normalized, fromVoice)
             }
@@ -857,7 +859,7 @@ class AssistantRepository(private val context: Context, apiKey: String) {
         // Понималка: команда своими словами («вырубай инет» → «отключи мобильный интернет»), без модели
         understood(prompt, relaxed = false)?.let { return it }
         // Не уверен — переспросить (когда без модели, или когда просили уточнять чаще)
-        askGuess(prompt, offline = OfflineBrain.mode(context) == "offline" || BuildConfig.GROQ_API_KEY.isBlank())?.let { because("guess"); return it }
+        askGuess(prompt, offline = OfflineBrain.mode(context) == "offline" || !ModelRouter.any())?.let { because("guess"); return it }
 
         if (OfflineBrain.mode(context) == "offline") { because("offline"); return offlineAnswer(prompt) }
         // Лимит модели закончился: не ждём заведомо неудачный запрос, отвечаем сами
@@ -1219,8 +1221,10 @@ class AssistantRepository(private val context: Context, apiKey: String) {
             // Глубина ответа из быстрого выбора режимов (Быстро / Обычно / Глубоко)
             effort = if (tight) "low" else Modes.effort(ModePicker.depth(context), commandMode),
             maxTokens = if (tight) minOf(maxTok, 700) else maxTok,
-            onText = early
-        )) {
+            onText = early,
+            // «Не то» и дела из нескольких шагов — самой умной модели
+            role = if (!tight && (multi || followNote?.startsWith("Пользователь сказал «не то»") == true)) ModelRoutes.SMART else null
+        ).also { answeredBy = ModelRouter.last?.let { ModelRoutes.nice(it.model) }.orEmpty() }) {
             is GroqResult.FinalText ->
                 if (Sanity.implausibleTemperature(result.text)) result.text + Sanity.WARNING else result.text
             is GroqResult.FunctionCalls -> runAgent(prompt, normalizedPhrase, messages, tools, result)

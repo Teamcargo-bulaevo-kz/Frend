@@ -10,10 +10,11 @@ import org.json.JSONObject
  */
 class StreamAssembler {
 
-    private class CallBuf { var id = ""; var name = ""; val args = StringBuilder() }
+    private class CallBuf { var id = ""; var name = ""; val args = StringBuilder(); var extra: JSONObject? = null }
 
     val content = StringBuilder()
-    private val calls = sortedMapOf<Int, CallBuf>()
+    private val calls = java.util.TreeMap<Int, CallBuf>()
+    private val alias = HashMap<Int, Int>()
 
     /** Токены за запрос, если модель прислала usage в последнем куске. */
     var usageTokens: Int? = null
@@ -38,7 +39,16 @@ class StreamAssembler {
         delta.optJSONArray("tool_calls")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val c = arr.optJSONObject(i) ?: continue
-                val buf = calls.getOrPut(c.optInt("index", i)) { CallBuf() }
+                var n = c.optInt("index", i)
+                // Новый вызов под тем же номером (так делает Gemini): другой id — отдельный вызов
+                val id = c.optString("id", "")
+                val same = calls.entries.firstOrNull { id.isNotEmpty() && it.value.id == id }?.key
+                if (same != null) n = same
+                else if (id.isNotEmpty() && calls[n]?.id.orEmpty().isNotEmpty()) n = calls.lastKey() + 1
+                else if (id.isEmpty()) alias[n]?.let { n = it }
+                alias[c.optInt("index", i)] = n
+                val buf = calls.getOrPut(n) { CallBuf() }
+                c.optJSONObject("extra_content")?.let { buf.extra = it }
                 c.optString("id", "").takeIf { it.isNotEmpty() }?.let { buf.id = it }
                 c.optJSONObject("function")?.let { f ->
                     f.optString("name", "").takeIf { it.isNotEmpty() }?.let { buf.name = it }
@@ -69,9 +79,12 @@ class StreamAssembler {
         put("content", if (content.isEmpty()) JSONObject.NULL else content.toString())
         val list = toolCalls()
         if (list.isNotEmpty()) put("tool_calls", JSONArray().apply {
-            list.forEach { (id, name, args) ->
+            val extras = calls.values.filter { it.name.isNotBlank() }.map { it.extra }
+            list.forEachIndexed { i, (id, name, args) ->
                 put(JSONObject().put("id", id).put("type", "function")
-                    .put("function", JSONObject().put("name", name).put("arguments", args.ifBlank { "{}" })))
+                    .put("function", JSONObject().put("name", name).put("arguments", args.ifBlank { "{}" }))
+                    // Подпись размышлений Gemini: без неё следующий шаг с функциями не примут
+                    .apply { extras.getOrNull(i)?.let { put("extra_content", it) } })
             }
         })
     }

@@ -426,7 +426,7 @@ class FlowEditorActivity : KitActivity() {
     // ---------------------------------------------------------------- ИИ поправляет словами
 
     private fun aiFix() {
-        if (BuildConfig.GROQ_API_KEY.isBlank()) { toast("Нужен интернет-ассистент (ключ Groq). Можно поправить руками или «✍ словами».") ; return }
+        if (!ModelRouter.any()) { toast("Нужен интернет-ассистент: меню, «Модели ИИ». Можно поправить руками или «✍ словами».") ; return }
         val f = field("Например: после открытия подожди 3 секунды; если нет кнопки «Мой джем» — нажми «Поиск» и введи мой джем", multiLine = true)
         formDialog("🤖 Что изменить в схеме?", listOf(f), "Поправить") { (wish) ->
             if (wish.isBlank()) return@formDialog
@@ -439,7 +439,7 @@ class FlowEditorActivity : KitActivity() {
                     "Нажимай по надписям, без номеров элементов. Остальное не меняй. Ответь ТОЛЬКО JSON {\"steps\":[…],\"explain\":\"что поменял, коротко\"}"
                 val text = withContext(Dispatchers.IO) {
                     try {
-                        (GroqClient(BuildConfig.GROQ_API_KEY, applicationContext).sendConversation(
+                        (GroqClient(ModelRouter.key(ModelRoutes.GROQ), applicationContext).sendConversation(
                             JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null, effort = "medium", maxTokens = 3000) as? GroqResult.FinalText)?.text.orEmpty()
                     } catch (e: Exception) { "" }
                 }

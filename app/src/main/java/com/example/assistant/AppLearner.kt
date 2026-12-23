@@ -74,7 +74,7 @@ object AppLearner {
         val map = mapText(screens)
         ScreenAgent.status("🧠 «$label»: составляю сценарии")
         var about = ""; var functions = emptyList<String>(); var made = 0
-        if (BuildConfig.GROQ_API_KEY.isNotBlank()) {
+        if (ModelRouter.any()) {
             val known = AppCatalog.describe(context, pkg, label).orEmpty()
             val prompt = "Ассистент в Android-телефоне изучил приложение «$label» ($pkg). ${if (known.isNotBlank()) "Уже известно: $known. " else ""}" +
                 "Карта экранов (экран: кнопки): $map\n" +
@@ -85,7 +85,7 @@ object AppLearner {
                 "task {text} — сложный шаг словами. Только надписи с карты. Никаких оплат, удалений и выходов из аккаунта. " +
                 "Ответь ТОЛЬКО JSON {\"about\":\"…\",\"functions\":[…],\"scenarios\":[{\"name\":\"…\",\"goal\":\"…\",\"triggers\":[…],\"steps\":[…]}]}"
             val text = try {
-                (GroqClient(BuildConfig.GROQ_API_KEY, context).sendConversation(
+                (GroqClient(ModelRouter.key(ModelRoutes.GROQ), context).sendConversation(
                     JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null, effort = "low", maxTokens = 3500) as? GroqResult.FinalText)?.text.orEmpty()
             } catch (_: Exception) { "" }
             parse(text)?.let { r ->

@@ -303,14 +303,14 @@ class CameraActivity : AppCompatActivity() {
 
     private fun ask(title: String, task: String) {
         if (asking) return
-        if (BuildConfig.GROQ_API_KEY.isBlank()) { show("Для ответа про кадр нужен интернет и ключ модели. Без интернета — подписи на видео."); return }
+        if (!ModelRouter.any()) { show("Для ответа про кадр нужен интернет и ключ модели. Без интернета — подписи на видео."); return }
         val img = frameJpeg() ?: run { show("Кадр ещё не готов — подожди секунду."); return }
         asking = true
         show("Смотрю…")
         val hint = VisionLabels.hint(lastLabels)
         ui.launch {
             val text = try {
-                withContext(Dispatchers.IO) { GroqClient(BuildConfig.GROQ_API_KEY, applicationContext).vision(img, hint + task, maxTokens = 700) }
+                withContext(Dispatchers.IO) { GroqClient(ModelRouter.key(ModelRoutes.GROQ), applicationContext).vision(img, hint + task, maxTokens = 700) }
             } catch (e: Exception) { FriendlyError.text(e) }
             asking = false
             show(text)

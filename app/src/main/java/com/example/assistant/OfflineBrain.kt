@@ -21,7 +21,7 @@ object OfflineBrain {
     fun mode(context: Context): String = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, "auto") ?: "auto"
     fun setMode(context: Context, mode: String) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, mode).apply()
 
-    fun modeTitle(mode: String) = when (mode) { "online" -> "Только онлайн (Groq)"; "offline" -> "Только офлайн"; else -> "Авто" }
+    fun modeTitle(mode: String) = when (mode) { "online" -> "Только онлайн"; "offline" -> "Только офлайн"; else -> "Авто" }
 
     // ---------------------------------------------------------------- папки
 
@@ -292,7 +292,7 @@ object OfflineBrain {
     }
 
     /** Пора ли тихо дообучиться (раз в 5 дней, при наличии ключа модели). */
-    fun trainDue(context: Context): Boolean = BuildConfig.GROQ_API_KEY.isNotBlank() &&
+    fun trainDue(context: Context): Boolean = ModelRouter.any() &&
         System.currentTimeMillis() - context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_TRAINED, 0L) > 5 * 86_400_000L
 
     /** Справочник по теме: Groq пишет 10–15 записей, они сохраняются в базу и дальше доступны без интернета. */

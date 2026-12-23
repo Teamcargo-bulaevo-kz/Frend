@@ -114,13 +114,13 @@ object GitHubApps {
         }
         // Коротко: что умеет каждое приложение — по README (модель), без ключа — описание репозитория
         val summaries = HashMap<String, Pair<String, List<String>>>()
-        if (BuildConfig.GROQ_API_KEY.isNotBlank()) {
+        if (ModelRouter.any()) {
             for (chunk in details.chunked(5)) {
                 val prompt = "Для каждого репозитория (приложения) по README напиши по-русски: about — что это за приложение, 1–2 предложения; " +
                     "functions — 3–8 главных функций коротко. Ответь ТОЛЬКО JSON {\"имя_репозитория\":{\"about\":\"…\",\"functions\":[\"…\"]}}.\n\n" +
                     chunk.joinToString("\n\n") { (r, readme, _) -> "### ${r.name}\nОписание: ${r.description}\n${readme.take(2500)}" }
                 val text = try {
-                    (GroqClient(BuildConfig.GROQ_API_KEY, context.applicationContext).sendConversation(
+                    (GroqClient(ModelRouter.key(ModelRoutes.GROQ), context.applicationContext).sendConversation(
                         JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null, effort = "low", maxTokens = 2500) as? GroqResult.FinalText)?.text.orEmpty()
                 } catch (_: Exception) { "" }
                 summaries += parseSummaries(text)

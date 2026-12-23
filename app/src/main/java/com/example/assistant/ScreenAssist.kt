@@ -55,7 +55,7 @@ object ScreenAssist {
         return deixis.any { d -> t.split(' ').any { it.startsWith(d) } || (d.contains(' ') && t.contains(d)) }
     }
 
-    private fun client(context: Context) = GroqClient(BuildConfig.GROQ_API_KEY, context.applicationContext)
+    private fun client(context: Context) = GroqClient(ModelRouter.key(ModelRoutes.GROQ), context.applicationContext)
 
     /** Ответ на вопрос о том, что на экране. Не бросает исключений. */
     suspend fun ask(context: Context, question: String): String {

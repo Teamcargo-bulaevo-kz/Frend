@@ -356,7 +356,7 @@ object ScheduledCommands {
         PhoneActions.lastLaunch = null
         val started = System.currentTimeMillis()
         var answer = try {
-            val repo = AssistantRepository(app, BuildConfig.GROQ_API_KEY)
+            val repo = AssistantRepository(app, ModelRouter.key(ModelRoutes.GROQ))
             var a = repo.handle(command)
             if (a.trimEnd().endsWith("Скажи «да» или «нет».")) a = repo.handle("да")
             a

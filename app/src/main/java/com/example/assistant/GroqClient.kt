@@ -54,8 +54,11 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
                 .build().also { cachedClient = it; cachedKey = key }
         }
 
-    private val model = "openai/gpt-oss-120b"
-    private val endpoint = "https://api.groq.com/openai/v1/chat/completions"
+    // Поиск в интернете есть только у моделей gpt-oss на Groq: он всегда идёт сюда
+    private val searchRoutes = listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b").map { ModelRoutes.Route(ModelRoutes.GROQ, it) }
+
+    private fun url(r: ModelRoutes.Route) = ModelRouter.base(r.service).trimEnd('/') + "/chat/completions"
+    private fun key(r: ModelRoutes.Route) = ModelRouter.key(r.service).ifBlank { if (r.service == ModelRoutes.GROQ) apiKey else "" }
 
     /** Короткий системный промпт (экономит токены). Собирается при каждом запросе, чтобы модель знала время. */
     fun systemPrompt(): String {
@@ -64,67 +67,131 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
     }
 
     /**
-     * effort — глубина рассуждения модели ("low" для команд, "medium" для беседы), maxTokens — лимит ответа.
-     * Если API не принял эти необязательные параметры (ошибка 400), запрос повторяется без них.
+     * effort — глубина рассуждения модели ("low" для команд, "medium" для беседы, "high" для обдумывания), maxTokens — лимит ответа.
+     * По глубине выбирается и модель ([ModelRoutes.roleFor]); role задаёт её прямо. Если у модели кончился лимит, она не отвечает
+     * или не приняла запрос, тот же вопрос идёт к следующей в очереди.
      */
     suspend fun sendConversation(
         messages: JSONArray,
         tools: JSONArray?,
         effort: String? = null,
         maxTokens: Int? = null,
-        onText: ((String) -> Unit)? = null
+        onText: ((String) -> Unit)? = null,
+        role: String? = null
     ): GroqResult = withContext(Dispatchers.IO) {
-        fun body(withExtras: Boolean) = JSONObject().apply {
-            put("model", model)
-            put("messages", messages)
-            if (tools != null && tools.length() > 0) {
-                put("tools", tools)
-                put("tool_choice", "auto")
-            }
-            if (withExtras) {
-                if (effort != null) put("reasoning_effort", effort)
-                if (maxTokens != null) put("max_completion_tokens", maxTokens)
-            }
-        }
-        val extras = effort != null || maxTokens != null
-        // Быстрый голос: ответ приходит по кусочкам, первая фраза звучит раньше. Не вышло — обычный запрос.
-        if (onText != null && streamFailures < 2) {
-            var got = false
-            val streamed = try {
-                stream(body(extras)) { got = true; onText(it) }
-            } catch (e: GroqApiException) {
-                if (e.code == 429 || e.code == 401) throw e
-                if (extras && e.code == 400 && !got) {
-                    try { stream(body(false)) { got = true; onText(it) } } catch (_: Exception) { null }
-                } else null
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (got) throw e else null
-            }
-            if (streamed != null) { streamFailures = 0; return@withContext streamed }
-            streamFailures++   // дважды подряд не вышло — дальше без потока, чтобы не терять время
-        }
-        try {
-            parseResponse(execute(body(extras)))
-        } catch (e: GroqApiException) {
-            if (extras && e.code == 400) parseResponse(execute(body(false))) else throw e
+        val routes = ModelRouter.plan(role ?: ModelRoutes.roleFor(effort), ModelRoutes.lastMaker(messages))
+        overRoutes(routes) { r, spoke ->
+            val result = ask(r, messages, tools, effort, maxTokens, onText?.let { say -> { piece: String -> spoke(); say(piece) } })
+            if (result is GroqResult.FinalText && result.text.isBlank()) null else result
         }
     }
 
+    /**
+     * Пробует модели по очереди. block возвращает null, если модель ответила пусто. Когда ответ уже начал звучать, к другой не переходим.
+     */
+    private suspend fun <T : Any> overRoutes(routes: List<ModelRoutes.Route>, block: suspend (ModelRoutes.Route, () -> Unit) -> T?): T {
+        if (routes.isEmpty()) {
+            if (!ModelRouter.any()) throw IllegalStateException("нет ключа ни одной модели: меню, «Модели ИИ»")
+            val s = ModelRouter.nextIn() / 1000 + 1
+            throw GroqApiException(429, "все модели отдыхают, try again in ${s}s")
+        }
+        refreshModels(routes.map { it.service }.distinct())
+        val started = System.currentTimeMillis()
+        var limit: GroqApiException? = null
+        var last: Exception? = null
+        var offline = 0
+        for (r in routes.take(6)) {
+            if (ModelRouter.asleep(r)) continue   // сервис не принял ключ на соседней модели: вторую не мучаем
+            var spoke = false
+            try {
+                val out = block(r) { spoke = true }
+                if (out != null) { ModelRouter.ok(r); return out }
+                last = last ?: java.io.IOException("Модель ответила пусто")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: GroqApiException) {
+                if (spoke) throw e
+                if (e.code == 429 && limit == null) limit = e
+                last = e
+            } catch (e: Exception) {
+                // Завис — минуту не ждём его в следующих вопросах
+                if (e is java.net.SocketTimeoutException) ModelRouter.failed(r, 504, emptyMap(), "")
+                if (spoke) throw e
+                last = e
+                // Два сервиса подряд недоступны — это нет интернета, а не они сломались
+                if (e is java.net.UnknownHostException || e is java.net.ConnectException) { if (++offline >= 2) throw e }
+            }
+            if (System.currentTimeMillis() - started > 60_000L) break   // дольше ждать ответа нет смысла
+        }
+        throw limit ?: last ?: java.io.IOException("Модель не ответила")
+    }
+
+    /** Один вопрос одной модели. Не принял необязательные поля (400) — повтор без них. */
+    private fun ask(r: ModelRoutes.Route, messages: JSONArray, tools: JSONArray?, effort: String?, maxTokens: Int?, onText: ((String) -> Unit)?): GroqResult {
+        fun body(extras: Boolean) = ModelRoutes.body(r, messages, tools, effort, maxTokens, extras)
+        val extras = effort != null || maxTokens != null
+        fun <T> tolerant(send: (JSONObject) -> T): T = try { send(body(extras)) } catch (e: GroqApiException) {
+            if (extras && e.code == 400 && !ModelRoutes.badKey(e.code, e.message.orEmpty())) send(body(false)) else throw e
+        }
+        // Быстрый голос: ответ приходит по кусочкам, первая фраза звучит раньше. Не вышло — обычный запрос.
+        // Qwen может прислать размышления текстом: его не озвучиваем на ходу.
+        if (onText != null && streamFailures < 2 && "qwen" !in r.model) {
+            var got = false
+            try {
+                return tolerant { b -> stream(r, b) { got = true; onText(it) } }.also { streamFailures = 0 }
+            } catch (e: GroqApiException) {
+                throw e
+            } catch (e: Exception) {
+                if (got || e is java.net.UnknownHostException || e is java.net.ConnectException) throw e
+                streamFailures++   // дважды подряд не вышло — дальше без потока, чтобы не терять время
+            }
+        }
+        return tolerant { b -> parseResponse(r, execute(r, b)) }
+    }
+
+    /** Свежий список моделей сервиса, раз в сутки, в фоне: ответ его не ждёт. */
+    private fun refreshModels(services: List<String>) {
+        for (s in services) if (ModelRouter.modelsStale(s)) {
+            ModelRouter.touchModels(s)
+            Thread { try { ModelRouter.setModels(s, listModels(s)) } catch (_: Exception) {} }.start()
+        }
+    }
+
+    /** Какие модели есть у сервиса (заодно проверка ключа). */
+    fun listModels(service: String): List<String> {
+        val req = Request.Builder().url(ModelRouter.base(service).trimEnd('/') + "/models").addHeader("Authorization", "Bearer ${ModelRouter.key(service)}").build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw GroqApiException(resp.code, raw)
+            return ModelRoutes.parseModels(service, raw)
+        }
+    }
+
+    /** Проверка ключа: список моделей и один короткий вопрос лучшей из них. Возвращает имя модели и время ответа. */
+    suspend fun check(service: String): Pair<String, Long> = withContext(Dispatchers.IO) {
+        if (service != ModelRoutes.CUSTOM) ModelRouter.setModels(service, listModels(service))
+        ModelRouter.wake(service)
+        val q = JSONArray().put(JSONObject().put("role", "user").put("content", "Ответь одним словом: готов"))
+        val routes = ModelRouter.plan(ModelRoutes.SMART).filter { it.service == service }
+        if (routes.isEmpty()) throw IllegalStateException("у сервиса нет подходящих бесплатных моделей")
+        var at = System.currentTimeMillis()
+        val model = overRoutes(routes) { r, _ -> at = System.currentTimeMillis(); ask(r, q, null, "low", 50, null); r.model }
+        model to System.currentTimeMillis() - at
+    }
+
     /** Потоковый запрос: текст отдаётся кусочками в onPiece, в конце — тот же результат, что и у обычного. */
-    private fun stream(body: JSONObject, onPiece: (String) -> Unit): GroqResult {
+    private fun stream(r: ModelRoutes.Route, body: JSONObject, onPiece: (String) -> Unit): GroqResult {
         body.put("stream", true)
         val request = Request.Builder()
-            .url(endpoint)
-            .addHeader("Authorization", "Bearer $apiKey")
+            .url(url(r))
+            .addHeader("Authorization", "Bearer ${key(r)}")
             .addHeader("Accept", "text/event-stream")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) {
                 val raw = resp.body?.string().orEmpty()
-                note(resp.headers, null, resp.code, raw)
+                note(r, resp.headers, null, resp.code, raw)
                 throw GroqApiException(resp.code, raw)
             }
             val asm = StreamAssembler()
@@ -134,24 +201,25 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
                 asm.line(line)?.let { piece -> try { onPiece(piece) } catch (_: Exception) {} }
                 asm.error?.let { throw java.io.IOException(it) }
             }
-            note(resp.headers, asm.usageTokens?.toLong(), resp.code, "")
+            note(r, resp.headers, asm.usageTokens?.toLong(), resp.code, "")
             val calls = asm.toolCalls()
             if (calls.isNotEmpty()) {
                 return GroqResult.FunctionCalls(calls.map { (id, name, args) ->
                     ToolCall(id, name, try { JSONObject(args.ifBlank { "{}" }) } catch (_: Exception) { JSONObject() })
-                }, asm.assistantMessage())
+                }, asm.assistantMessage().put(ModelRoutes.MADE_BY, r.key))
             }
-            val text = asm.content.toString()
-            return GroqResult.FinalText(if (text.isBlank()) "Пустой ответ от модели" else text)
+            return GroqResult.FinalText(ModelRoutes.clean(asm.content.toString()))
         }
     }
 
-    /** Лимиты и потраченное — в учёт (ModelBudget). Ошибки учёта не мешают ответу. */
-    private fun note(headers: okhttp3.Headers, tokens: Long?, code: Int, errorBody: String) {
-        val c = appContext ?: return
+    /** Лимиты и потраченное — в учёт: очередь моделей, а для основной модели Groq ещё и ModelBudget. Ошибки учёта не мешают ответу. */
+    private fun note(r: ModelRoutes.Route, headers: okhttp3.Headers, tokens: Long?, code: Int, errorBody: String) {
         try {
             val map = HashMap<String, String>()
             for (name in headers.names()) headers[name]?.let { map[name.lowercase()] = it }
+            if (code !in 200..299) ModelRouter.failed(r, code, map, errorBody)
+            val c = appContext ?: return
+            if (r.key != ModelRouter.GROQ_MAIN) return
             val retry = if (code == 429) (ModelBudget.parseDuration(map["retry-after"]) ?: MusicTagger.retryDelayMs(errorBody)) else null
             ModelBudget.record(c, map, tokens, code, retry)
         } catch (_: Exception) {}
@@ -171,8 +239,10 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
      * возвращается текст после этого маркера.
      */
     suspend fun webAsk(system: String, user: String, maxTokens: Int): String = withContext(Dispatchers.IO) {
-        fun body(extras: Boolean) = JSONObject().apply {
-            put("model", model)
+        if (key(searchRoutes[0]).isBlank()) throw IllegalStateException("для поиска в интернете нужен ключ Groq: меню, «Модели ИИ»")
+        val routes = searchRoutes.filterNot { ModelRouter.asleep(it) }.ifEmpty { searchRoutes.take(1) }
+        fun body(r: ModelRoutes.Route, extras: Boolean) = JSONObject().apply {
+            put("model", r.model)
             put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", system + " Сейчас: " +
                     SimpleDateFormat("dd.MM.yyyy HH:mm", Locale("ru")).format(Date()) + " (${TimeZone.getDefault().id})."))
@@ -184,10 +254,14 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
                 put("max_completion_tokens", maxTokens)
             }
         }
-        val response = try {
-            execute(body(true))
+        fun search(r: ModelRoutes.Route) = try {
+            execute(r, body(r, true))
         } catch (e: GroqApiException) {
-            if (e.code == 400) execute(body(false)) else throw e
+            if (e.code == 400) execute(r, body(r, false)) else throw e
+        }
+        val response = try { search(routes[0]) } catch (e: GroqApiException) {
+            // У большой модели кончился лимит — ищет младшая
+            if (e.code == 429 && routes.size > 1) search(routes[1]) else throw e
         }
         val content = response.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
             ?.optString("content", "").orEmpty().trim()
@@ -197,59 +271,41 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
         (if (marker >= 0) content.substring(marker + 5) else content.takeLast(maxOf(1500, maxTokens / 2))).trim()
     }
 
-    /** Модели Groq, которые понимают картинки. Если первая недоступна, пробуем следующую. */
-    // Быстрая модель первой: «что на экране» отвечает за 2–4 с; если она недоступна — запасная
-    private val visionModels = listOf("meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct", "qwen/qwen3.8-27b")
-
-    /** Распознаёт картинку (JPEG в base64) по заданию, например «перепиши весь текст». */
+    /** Распознаёт картинку (JPEG в base64) по заданию, например «перепиши весь текст». Если модель занята, спрашивает следующую. */
     suspend fun vision(imageBase64: String, task: String, maxTokens: Int = 3000): String = withContext(Dispatchers.IO) {
-        var last: Exception? = null
-        for (visionModel in visionModels) {
-            try {
-                val content = JSONArray()
-                    .put(JSONObject().put("type", "text").put("text", task))
-                    .put(JSONObject().put("type", "image_url").put("image_url",
-                        JSONObject().put("url", "data:image/jpeg;base64,$imageBase64")))
-                val body = JSONObject().apply {
-                    put("model", visionModel)
-                    put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-                    put("temperature", 0)
-                    put("max_completion_tokens", maxTokens)
-                }
-                val message = execute(body).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
-                val text = message?.optString("content", "").orEmpty().trim()
-                if (text.isNotEmpty()) return@withContext text
-            } catch (e: Exception) {
-                last = e
-            }
+        val content = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", task))
+            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64")))
+        val messages = JSONArray().put(JSONObject().put("role", "user").put("content", content))
+        overRoutes(ModelRouter.plan(ModelRoutes.VISION)) { r, _ ->
+            (ask(r, messages, null, "low", maxTokens, null) as? GroqResult.FinalText)?.text?.takeIf { it.isNotBlank() }
         }
-        throw last ?: IllegalStateException("Модель не вернула текст")
     }
 
-    private fun execute(body: JSONObject): JSONObject {
+    private fun execute(r: ModelRoutes.Route, body: JSONObject): JSONObject {
         val requestBody = body.toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder()
-            .url(endpoint)
-            .addHeader("Authorization", "Bearer $apiKey")
+            .url(url(r))
+            .addHeader("Authorization", "Bearer ${key(r)}")
             .post(requestBody)
             .build()
 
         client.newCall(request).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                note(resp.headers, null, resp.code, raw)
+                note(r, resp.headers, null, resp.code, raw)
                 throw GroqApiException(resp.code, raw)
             }
             val json = JSONObject(raw)
-            note(resp.headers, json.optJSONObject("usage")?.optLong("total_tokens", -1L)?.takeIf { it >= 0 }, resp.code, "")
+            note(r, resp.headers, json.optJSONObject("usage")?.optLong("total_tokens", -1L)?.takeIf { it >= 0 }, resp.code, "")
             return json
         }
     }
 
-    private fun parseResponse(response: JSONObject): GroqResult {
+    private fun parseResponse(r: ModelRoutes.Route, response: JSONObject): GroqResult {
         val choices = response.optJSONArray("choices") ?: JSONArray()
         if (choices.length() == 0) {
-            return GroqResult.FinalText("Модель не вернула ответ")
+            return GroqResult.FinalText("")
         }
         val message = choices.getJSONObject(0).optJSONObject("message") ?: JSONObject()
         val toolCalls = message.optJSONArray("tool_calls")
@@ -266,15 +322,14 @@ class GroqClient(private val apiKey: String, private val appContext: android.con
                     JSONObject()
                 }
                 calls += ToolCall(
-                    id = call.getString("id"),
+                    id = call.optString("id").ifBlank { "call_$i" }.also { call.put("id", it) },
                     name = function.getString("name"),
                     arguments = arguments
                 )
             }
-            return GroqResult.FunctionCalls(calls, message)
+            return GroqResult.FunctionCalls(calls, message.put(ModelRoutes.MADE_BY, r.key))
         }
 
-        val text = message.optString("content", "")
-        return GroqResult.FinalText(if (text.isBlank()) "Пустой ответ от модели" else text)
+        return GroqResult.FinalText(if (message.isNull("content")) "" else ModelRoutes.clean(message.optString("content", "")))
     }
 }

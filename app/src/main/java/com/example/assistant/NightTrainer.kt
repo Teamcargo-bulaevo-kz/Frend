@@ -127,16 +127,16 @@ object NightTrainer {
             }
 
             // 4. Варианты фраз и надписей
-            if (!ScreenAgent.stopped() && BuildConfig.GROQ_API_KEY.isNotBlank()) {
+            if (!ScreenAgent.stopped() && ModelRouter.any()) {
                 status("4/5 Придумываю варианты", ui)
                 val n = try { ScenarioTrainer.expandAll(context) } catch (_: Exception) { 0 }
                 if (n > 0) lines += "Варианты фраз и кнопок придуманы для $n сценариев."
             }
 
             // 5. Понималка
-            if (!ScreenAgent.stopped() && BuildConfig.GROQ_API_KEY.isNotBlank()) {
+            if (!ScreenAgent.stopped() && ModelRouter.any()) {
                 status("5/5 Дообучаю понималку", ui)
-                val client = GroqClient(BuildConfig.GROQ_API_KEY, context)
+                val client = GroqClient(ModelRouter.key(ModelRoutes.GROQ), context)
                 lines += try { OfflineBrain.train(context, client).substringBefore(". ") } catch (e: Exception) { "Понималка: не вышло (${e.message})" }
             }
             try { WeeklyReport.maybeSend(context)?.let { lines += it } } catch (_: Exception) {}
@@ -154,7 +154,7 @@ object NightTrainer {
 
     /** Модель разбирает уроки и предлагает исправления; применяем безопасные. */
     private suspend fun reflect(context: Context, lessons: List<Lessons.Lesson>): List<String> {
-        if (BuildConfig.GROQ_API_KEY.isBlank()) return listOf("Ошибок за день: ${lessons.size}. Разобрать без интернета не могу.")
+        if (!ModelRouter.any()) return listOf("Ошибок за день: ${lessons.size}. Разобрать без интернета не могу.")
         val canon = (OfflineBrain.canonicals(context) + FeatureCommands.canonicals).distinct()
         val scenarios = ScreenAgent.scripts(context).map { it.name }
         val apps = try { AppCatalog.installed(context).filter { !it.sensitive }.take(50).map { it.label } } catch (_: Exception) { emptyList() }
@@ -174,7 +174,7 @@ object NightTrainer {
                 "lesson — что ты понял, одно предложение. Никаких оплат, удалений и отправки сообщений в сценариях.\n" +
                 "Ответь ТОЛЬКО JSON {\"insights\":[{\"lesson\":\"…\",\"fix\":\"example|scenario|rule|none\",\"phrase\":\"…\",\"canonical\":\"…\",\"rule\":\"…\",\"scenario\":{…}}]}"
             val text = try {
-                (GroqClient(BuildConfig.GROQ_API_KEY, context).sendConversation(
+                (GroqClient(ModelRouter.key(ModelRoutes.GROQ), context).sendConversation(
                     JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null, effort = "medium", maxTokens = 4000) as? GroqResult.FinalText)?.text.orEmpty()
             } catch (_: Exception) { "" }
             for (f in parseFixes(text)) {

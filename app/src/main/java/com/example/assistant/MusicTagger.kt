@@ -165,7 +165,7 @@ object MusicTagger {
         tags?.edited != true && tags?.webTried != true &&
             tags?.source != TrackTags.SOURCE_IMPORT && tags?.source != TrackTags.SOURCE_AI
 
-    private fun groqAvailable() = BuildConfig.GROQ_API_KEY.isNotBlank()
+    private fun groqAvailable() = ModelRouter.any()
 
     private fun metaPendingCount(context: Context, music: List<MusicTrack>): Int {
         if (!ServerMusicAnalyzer.isConfigured() && !groqAvailable()) return 0
@@ -348,7 +348,7 @@ object MusicTagger {
     private suspend fun phaseGroq(context: Context, music: List<MusicTrack>) {
         val todo = music.distinctBy { MusicTags.trackKey(it) }.filter { needsMeta(MusicTags.get(context, it)) }
         if (todo.isEmpty()) return
-        val client = GroqClient(BuildConfig.GROQ_API_KEY)
+        val client = GroqClient(ModelRouter.key(ModelRoutes.GROQ))
         phase = "Уточняю жанры и настроение через ИИ"
         total = todo.size
         done = 0
@@ -396,8 +396,8 @@ object MusicTagger {
             } catch (e: GroqApiException) {
                 if (e.code != 429 && e.code != 503) throw e
                 val wait = retryDelayMs(e.message.orEmpty()) ?: (20_000L * attempt)
-                if (wait > 6 * 60_000L) throw Stop("лимит Groq на сегодня исчерпан, продолжу позже")
-                if (attempt >= 5) throw Stop("лимит запросов Groq, продолжу позже")
+                if (wait > 6 * 60_000L) throw Stop("лимит моделей на сегодня исчерпан, продолжу позже")
+                if (attempt >= 5) throw Stop("лимит запросов к моделям, продолжу позже")
                 delay(wait + 1_000)
             }
         }

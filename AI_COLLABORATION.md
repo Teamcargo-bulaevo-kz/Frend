@@ -651,3 +651,14 @@ This file is the persistent handoff point for every work session on this reposit
 - `TopicsActivity`, плитка в `HubActivity`, маршрут `plan` и `TOPIC_PREFIX` в `AnswerMeta`, настройки `deliberate_on`, `plan_confirm`.
 - Схема Room не менялась.
 Тесты: `DeliberateTest`; фразы из `features.tsv` и остальных словарей прогнаны через новый разбор на пересечения. На телефоне НЕ проверялось.
+
+## 2026-12-23 — Claude: несколько бесплатных моделей (1.82)
+- `ModelRoutes` (чистый): сервисы, роли `FAST`/`GOOD`/`SMART`/`VISION` (по `effort`), `models` (по списку от сервиса, иначе известные имена), `plan` (очередь, отдых, `prefer`), `rest` (сколько отдыхать после 401/402/404/429/5xx), `adapt` и `body` (запрос под сервис), `plainTools`, `parseModels`, `cleanKey`, `keyOwner`, `cleanBase`.
+- `ModelRouter`: ключи в prefs `model_keys` (AES-GCM, Android Keystore), списки моделей, отдых, главная модель. `init` в `AssistantApp`. Ключ Groq из сборки остаётся запасным. Вместо `BuildConfig.GROQ_API_KEY` везде `ModelRouter.any()` и `ModelRouter.key(...)`.
+- `GroqClient` теперь общий вход для всех сервисов: `overRoutes` пробует модели по очереди, `sendConversation(role)`, `vision`, `check`, `listModels`. Если ответ уже начал звучать, к другой модели не переходим. `webAsk` только на Groq (gpt-oss-120b, затем 20b).
+- Разговор с функциями продолжает та же модель: отметка `_by` в `assistantMessage`, в сеть не уходит. Для Gemini сохраняется `extra_content.google.thought_signature` (`StreamAssembler` тоже), для чужих вызовов ставится заглушка `skip_thought_signature_validator`.
+- `ModelBudget.level` не сообщает LOW/OUT, пока есть кому подменить; `describe` перечисляет все сервисы.
+- `ModelsActivity`, плитка, пункт настроек, ссылка в `ModePicker`, исправление `models` в `HealthCheck`. `AnswerMeta.BY`: имя модели под ответом. Отказы моделей пишутся в `ListenLog` (раздел «модель») без ключей.
+- `backup_rules.xml`, `data_extraction_rules.xml`: `model_keys` не уходит в облачную копию.
+- Схема Room не менялась.
+Тесты: `ModelRoutesTest`, весь стенд 111 из 111. С живыми ключами и на телефоне НЕ проверялось; официальные страницы сервисов из среды сборки недоступны.

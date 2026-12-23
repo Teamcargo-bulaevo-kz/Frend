@@ -168,14 +168,19 @@ object ModelBudget {
         try { prefs(c).edit().putString(KEY, toJson(next).toString()).apply() } catch (_: Exception) {}
     }
 
-    fun level(c: Context): String = level(state(c), System.currentTimeMillis())
+    /** Лимит Groq кончается, но есть другие модели — экономить и молчать незачем. */
+    fun level(c: Context): String = level(state(c), System.currentTimeMillis()).let { if ((it == LOW || it == OUT) && ModelRouter.spare()) OK else it }
     fun blocked(c: Context): Boolean = level(c) == OUT
     /** Экономить: короткие ответы и повторные вопросы из памяти. */
     fun tight(c: Context): Boolean = level(c).let { it == LOW || it == OUT }
-    fun describe(c: Context): String = describe(state(c), System.currentTimeMillis())
-    fun short(c: Context): String = short(state(c), System.currentTimeMillis())
+    fun describe(c: Context): String = when {
+        !ModelRouter.spare() -> describe(state(c), System.currentTimeMillis())
+        else -> "Модели: ${ModelRouter.summary()}. " + describe(state(c), System.currentTimeMillis()).let { d -> d.substring(d.indexOf("Сегодня").coerceAtLeast(0)) }
+            .replace("запросов к модели", "запросов к Groq")
+    }
+    fun short(c: Context): String = if (level(c) == OK && level(state(c), System.currentTimeMillis()) != OK) "" else short(state(c), System.currentTimeMillis())
 
     /** Пользователь сам сказал «попробуй модель»: снять блок. */
     @Synchronized
-    fun unblock(c: Context) { val s = state(c); prefs(c).edit().putString(KEY, toJson(s.copy(blockedUntil = 0L)).toString()).apply() }
+    fun unblock(c: Context) { ModelRouter.wake(); val s = state(c); prefs(c).edit().putString(KEY, toJson(s.copy(blockedUntil = 0L)).toString()).apply() }
 }

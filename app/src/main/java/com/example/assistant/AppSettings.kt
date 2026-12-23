@@ -123,6 +123,7 @@ class AssistantApp : android.app.Application() {
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
+        ModelRouter.init(this)
         AppSettings.applyTheme(this)
         Shell.backend = ShizukuShell
         // Встроенный плеер (Harmonia): папка таблицы, настройки плеера и журнал воспроизведения

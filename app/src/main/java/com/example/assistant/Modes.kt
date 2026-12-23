@@ -38,7 +38,7 @@ object Modes {
     val brains = listOf("auto", "online", "offline")
     fun brainTitle(m: String) = when (m) { "online" -> "Только онлайн"; "offline" -> "Только офлайн"; else -> "Авто" }
     fun brainDescribe(m: String) = when (m) {
-        "online" -> "всегда через ИИ в интернете (Groq), без сети не отвечаю на сложное"
+        "online" -> "всегда через ИИ в интернете, без сети не отвечаю на сложное"
         "offline" -> "без интернета: команды, навыки, база знаний; ничего не уходит в сеть"
         else -> "онлайн, а без сети сам перехожу на офлайн"
     }

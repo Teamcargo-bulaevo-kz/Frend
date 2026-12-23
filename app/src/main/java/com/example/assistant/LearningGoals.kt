@@ -98,7 +98,7 @@ object LearningGoals {
     suspend fun practice(context: Context, limit: Int = 3): List<String> {
         val out = ArrayList<String>()
         if (AssistantAccessibilityService.instance == null) return listOf("Задачи: нужна служба специальных возможностей.")
-        if (BuildConfig.GROQ_API_KEY.isBlank()) return listOf("Задачи: нужен интернет-ассистент (ключ Groq).")
+        if (!ModelRouter.any()) return listOf("Задачи: нужен интернет-ассистент: меню, «Модели ИИ».")
         for (g in pending(context).take(limit)) {
             if (ScreenAgent.stopped()) break
             ScreenAgent.status("🎓 Учусь: ${g.text}")
@@ -141,7 +141,7 @@ object LearningGoals {
             "нажимай по надписям, без номеров элементов; отправку, звонок и оплату НЕ включай). " +
             "Ответь ТОЛЬКО JSON {\"achieved\":true,\"mistakes\":\"…\",\"rule\":\"…\",\"scenario\":{…}}"
         val text = try {
-            (GroqClient(BuildConfig.GROQ_API_KEY, context).sendConversation(JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null,
+            (GroqClient(ModelRouter.key(ModelRoutes.GROQ), context).sendConversation(JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null,
                 effort = "medium", maxTokens = 2500) as? GroqResult.FinalText)?.text.orEmpty()
         } catch (_: Exception) { "" }
         return parseReflection(text)

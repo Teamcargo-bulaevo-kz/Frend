@@ -89,7 +89,7 @@ object Associations {
 
     /** Модель смотрит на ошибки и частые просьбы и предлагает ассоциации — ты выбираешь, какие принять. */
     suspend fun suggest(context: Context): List<Assoc> {
-        if (BuildConfig.GROQ_API_KEY.isBlank()) return emptyList()
+        if (!ModelRouter.any()) return emptyList()
         val lessons = Lessons.all(context).takeLast(40).joinToString("\n") { "- [${it.kind}] «${it.prompt}» → «${it.answer.take(120)}»" }
         val recent = ChatHistory.load(context).filter { it.role == "user" }.takeLast(40).joinToString("\n") { "- ${it.text.take(100)}" }
         val scenarios = ScreenAgent.scripts(context).map { it.name }.take(60)
@@ -98,7 +98,7 @@ object Associations {
             "Основывайся на ошибках и частых просьбах; не повторяй уже понятные команды.\nОшибки:\n$lessons\nЧастые просьбы:\n$recent\nСценарии: ${scenarios.joinToString("; ")}\n" +
             "Ответь ТОЛЬКО JSON {\"associations\":[{\"phrase\":\"…\",\"kind\":\"command|scenario|answer\",\"value\":\"…\",\"note\":\"почему\"}]}"
         val text = try {
-            (GroqClient(BuildConfig.GROQ_API_KEY, context).sendConversation(JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null,
+            (GroqClient(ModelRouter.key(ModelRoutes.GROQ), context).sendConversation(JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null,
                 effort = "low", maxTokens = 1500) as? GroqResult.FinalText)?.text.orEmpty()
         } catch (_: Exception) { "" }
         return parseSuggestions(text, scenarios)

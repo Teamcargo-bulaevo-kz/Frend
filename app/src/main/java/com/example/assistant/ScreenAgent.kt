@@ -288,7 +288,7 @@ object ScreenAgent {
                 "", AgentScript.toJson(s.steps).toString(), r.log, r.failure)
             if (r.failure == null) lastScript = r.recorded.toList()
             // Шаг не вышел (кнопку переименовали, экран другой) — доделываем сами и запоминаем новый путь
-            if (r.failure != null && !stopRequested && BuildConfig.GROQ_API_KEY.isNotBlank()) {
+            if (r.failure != null && !stopRequested && ModelRouter.any()) {
                 bar("🛠 Шаг изменился — доделываю сам")
                 val goal2 = "${s.goal}. Уже сделано: ${r.log.takeLast(8).joinToString("; ").ifBlank { "ничего" }}. Не получилось: ${r.failure}. " +
                     "Продолжи с текущего экрана и доведи задачу до конца."
@@ -409,14 +409,14 @@ object ScreenAgent {
     private suspend fun runInner(context: Context, goal: String, useSaved: Boolean): String {
         val service = AssistantAccessibilityService.instance ?: return needService()
         if (goal.isBlank()) return "Скажи, что сделать на экране."
-        if (BuildConfig.GROQ_API_KEY.isBlank()) return "Для управления экраном нужен интернет-ассистент (ключ Groq)."
+        if (!ModelRouter.any()) return "Для управления экраном нужен интернет-ассистент: меню, «Модели ИИ»."
         val app = context.applicationContext
         Privacy.setScreenAllowed(app, true)
         // Сохранённый сценарий с таким же заданием — запускаем без модели
         if (useSaved) scripts(app).firstOrNull { TextMatch.normalize(it.goal) == TextMatch.normalize(goal) }?.let { return replayInner(app, it, emptyMap()) }
         stopRequested = false
         running = true
-        val client = GroqClient(BuildConfig.GROQ_API_KEY, app)
+        val client = GroqClient(ModelRouter.key(ModelRoutes.GROQ), app)
         val history = ArrayList<String>()
         val recorded = ArrayList<AgentScript.Step>()
         val notes = ArrayList<String>()

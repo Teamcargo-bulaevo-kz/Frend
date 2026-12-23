@@ -32,6 +32,7 @@ class HubActivity : KitActivity() {
             Tile("📬", "Что я пропустил", "уведомления сообщения пропущенные") { run("что я пропустил") },
             Tile("⚡", "Режимы: ${Modes.powerShort(PowerMode.chosen(this))}", "питание энергия эконом максимум мозг офлайн онлайн глубина ответа быстро глубоко") { ModePicker.show(this) { rebuild() } },
             Tile("🗣", "Разговор голосом", "диалог микрофон", needs = "mic") { WakeWordService.startDialog(this); finish() },
+            Tile("🤖", "Модели ИИ", "ключ api gemini groq openrouter лимит нейросеть умнее") { open(ModelsActivity::class.java) },
             Tile("🧠", "Темы и планы", "обдумать список план работа проект задачи спланируй составь") { open(TopicsActivity::class.java) },
             Tile("📝", "Заметки и память", "запиши факт база знаний") { open(NotesActivity::class.java) },
             Tile("⏰", "Запланировано", "напоминание будильник расписание позже") { scheduled() },

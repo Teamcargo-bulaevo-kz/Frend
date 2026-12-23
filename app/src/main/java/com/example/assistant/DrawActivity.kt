@@ -532,11 +532,11 @@ class DrawActivity : AppCompatActivity() {
     private fun ask(title: String, task: String, then: ((String) -> Unit)? = null) {
         if (asking) return
         if (doc.isEmpty) { toast("Сначала нарисуй что-нибудь"); return }
-        if (BuildConfig.GROQ_API_KEY.isBlank()) { show("Чтобы смотреть на рисунок, нужен интернет и ключ модели."); return }
+        if (!ModelRouter.any()) { show("Чтобы смотреть на рисунок, нужен интернет и ключ модели."); return }
         val img = snapshotBase64()
         asking = true; show("Смотрю…")
         ui.launch {
-            val text = try { withContext(Dispatchers.IO) { GroqClient(BuildConfig.GROQ_API_KEY, applicationContext).vision(img, task, maxTokens = 1400) } }
+            val text = try { withContext(Dispatchers.IO) { GroqClient(ModelRouter.key(ModelRoutes.GROQ), applicationContext).vision(img, task, maxTokens = 1400) } }
                 catch (e: Exception) { FriendlyError.text(e) }
             asking = false
             withContext(Dispatchers.IO) { try { ChatHistory.append(applicationContext, "user", title); ChatHistory.append(applicationContext, "assistant", text) } catch (_: Exception) {} }

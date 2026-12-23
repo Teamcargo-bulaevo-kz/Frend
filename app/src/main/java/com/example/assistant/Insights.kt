@@ -70,7 +70,7 @@ object Insights {
 
     /** Ночной разбор опыта моделью: сравнить удачи и неудачи, поправить выводы. */
     suspend fun review(c: Context, episodes: List<Experience.Episode>): List<String> {
-        if (BuildConfig.GROQ_API_KEY.isBlank() || episodes.size < 3) return emptyList()
+        if (!ModelRouter.any() || episodes.size < 3) return emptyList()
         val rules = current(c)
         val prompt = "Ты — голосовой ассистент в Android-телефоне владельца и учишься на своём опыте.\n" +
             "Твои выводы сейчас (номер, голоса, текст):\n" + (if (rules.isEmpty()) "пока нет\n" else rules.mapIndexed { i, (t, v) -> "${i + 1}. [$v] $t" }.joinToString("\n") + "\n") +
@@ -81,7 +81,7 @@ object Insights {
             "upvote {n} — опыт подтверждает вывод n; downvote {n} — вывод n мешал или устарел; edit {n, text} — уточнить.\n" +
             "Не больше 6 операций. Никаких выводов про оплату, удаление или отправку без спроса. Ответь ТОЛЬКО JSON {\"ops\":[…]}"
         val text = try {
-            (GroqClient(BuildConfig.GROQ_API_KEY, c).sendConversation(JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null,
+            (GroqClient(ModelRouter.key(ModelRoutes.GROQ), c).sendConversation(JSONArray().put(JSONObject().put("role", "user").put("content", prompt)), null,
                 effort = "medium", maxTokens = 1500) as? GroqResult.FinalText)?.text.orEmpty()
         } catch (_: Exception) { "" }
         val ops = parseOps(text)
